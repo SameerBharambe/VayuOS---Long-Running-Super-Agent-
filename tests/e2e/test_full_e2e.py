@@ -403,3 +403,38 @@ def test_e2e_cascading_erasure_purges_all_five_stores(tmp_path: Path) -> None:
     assert len(graphiti.query_as_of(now, tenant_id=other_tenant)) == 1
     assert len(wiki.list_documents(tenant_id=other_tenant)) == 1
     assert len(cartridges.list_cartridges(tenant_id=other_tenant)) == 1
+
+
+def test_e2e_unified_os_app_serves_all_planes() -> None:
+    """E2E 5: Unified FastAPI OS app serves UI, HITL, Webhook Ingest, and A2A routes."""
+    from fastapi.testclient import TestClient
+
+    from gateway.main import create_os_app
+
+    client = TestClient(create_os_app(signing_secret="e2e-unified-secret-key-32bytes"))
+    assert client.get("/healthz").json()["status"] == "ok"
+    assert client.get("/").status_code == 200
+    assert client.get("/portal").status_code == 200
+    assert client.get("/admin").status_code == 200
+    assert client.get("/.well-known/agent.json").status_code == 200
+    assert client.get("/webhooks/health").status_code == 200
+
+    req_resp = client.post(
+        "/approvals/request",
+        json={
+            "request_id": "req-unified-1",
+            "tenant_id": "tenant-alpha",
+            "session_id": "sess-1",
+            "workflow_id": "wf-unified-1",
+            "tool_name": "merge_pr",
+            "args": {"pr": 42},
+        },
+    )
+    assert req_resp.status_code == 201
+    decide_resp = client.post(
+        "/approvals/decide",
+        json={"request_id": "req-unified-1", "approved": True, "decided_by": "owner@corp"},
+    )
+    assert decide_resp.status_code == 200
+    assert decide_resp.json()["approval_token"]
+

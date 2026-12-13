@@ -224,7 +224,7 @@ class TenantPackGate:
         self.require_all_files_hashed = require_all_files_hashed
 
     def _find_manifest_path(self, pack_dir: Path) -> Path | None:
-        for candidate in ("manifest.yaml", "manifest.yml", "manifest.json"):
+        for candidate in ("agent_manifest.yaml", "manifest.yaml", "manifest.yml", "manifest.json"):
             path = pack_dir / candidate
             if path.is_file():
                 return path
@@ -325,7 +325,7 @@ class TenantPackGate:
         """Parse a Python skill file with ast and return any security violations."""
         rel_path = skill_path.relative_to(pack_dir).as_posix()
         try:
-            source = skill_path.read_text(encoding="utf-8")
+            source = skill_path.read_text(encoding="utf-8-sig")
             tree = ast.parse(source, filename=rel_path)
         except SyntaxError as exc:
             return [f"{rel_path}:{exc.lineno or 0}: SyntaxError: {exc.msg}"]
@@ -451,7 +451,12 @@ class TenantPackGate:
             if not isinstance(case, dict):
                 errors.append(f"Conformance case #{idx} must be a JSON object")
                 continue
-            case_id = case.get("id") or case.get("name")
+            case_id = (
+                case.get("id")
+                or case.get("case_id")
+                or case.get("test_id")
+                or case.get("name")
+            )
             if not isinstance(case_id, str) or not case_id.strip():
                 errors.append(f"Conformance case #{idx} missing non-empty 'id'/'name'")
             elif case_id in seen_ids:

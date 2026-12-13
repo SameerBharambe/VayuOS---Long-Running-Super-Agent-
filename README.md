@@ -9,7 +9,15 @@ A zero-trust, multi-plane, self-evolving Agent OS featuring field-level Informat
 ```bash
 cp .env.example .env
 docker compose -f infra/docker-compose.yml up -d
+uvicorn gateway.main:create_os_app --factory --host 0.0.0.0 --port 8080
 ```
+
+Surfaces served by `gateway.main:create_os_app`:
+* `/` (`ui/landing/`), `/portal` (`ui/customer_portal/`), `/admin` (`ui/operator_console/`)
+* `/approvals/*` & `/radar/swipe` (HITL signed token gateway)
+* `/webhooks/*` (verified GitHub/Slack/Stripe/Twilio ingestion)
+* `/.well-known/agent.json` & `/a2a/tasks` (Google A2A zero-trust endpoint)
+* `/healthz` (unified liveness check)
 
 Services started by `infra/docker-compose.yml`:
 * `postgres` (relational state, outcome billing ledger, Langfuse/Temporal backing store)
