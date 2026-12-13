@@ -1,13 +1,18 @@
 [build-system]
-requires = ["setuptools>=69.0"]
+requires = ["setuptools>=77.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "verifiable-long-running-agent"
 version = "0.7.0"
-description = "Master Verifiable Agent OS (v7) — Zero-Trust, Multi-Modal Distillation, Durable Execution & OPE-Gated Autonomy"
+description = "VayuOS (Verifiable Agent OS v7) — Zero-Trust, Multi-Modal Distillation, Durable Execution & OPE-Gated Autonomy"
 readme = "README.md"
 requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md", "vendor/ecc/NOTICE.md"]
+authors = [
+    { name = "Sameer Bharambe" },
+]
 dependencies = [
     "pydantic>=2.7",
     "pyyaml>=6.0",
@@ -27,6 +32,11 @@ dev = [
 
 [project.scripts]
 vayuos = "gateway.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/SameerBharambe/VayuOS---Long-Running-Super-Agent-"
+Repository = "https://github.com/SameerBharambe/VayuOS---Long-Running-Super-Agent-.git"
+Issues = "https://github.com/SameerBharambe/VayuOS---Long-Running-Super-Agent-/issues"
 
 [tool.setuptools.packages.find]
 include = [

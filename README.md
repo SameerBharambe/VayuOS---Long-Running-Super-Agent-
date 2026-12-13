@@ -130,3 +130,11 @@ node --test tests/ts/swarm_runner.test.mjs
 ```
 
 See [program.md](program.md) for the autonomous keep-or-revert verification protocol and [prompts/MASTER_PRODUCT_BUILD_AND_TEST.md](prompts/MASTER_PRODUCT_BUILD_AND_TEST.md) for single-prompt feature builds.
+
+---
+
+## License & Ownership
+
+* **Author & Maintainer:** Sameer Bharambe (`@SameerBharambe`, see [.github/CODEOWNERS](.github/CODEOWNERS))
+* **License:** [MIT License](LICENSE) — Copyright (c) 2026 Sameer Bharambe
+* **Third-Party Attributions:** [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) & [vendor/ecc/NOTICE.md](vendor/ecc/NOTICE.md)
