@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import time
 
+import pytest
 from fastapi.testclient import TestClient
 
 from gateway.cli import collect_doctor_report, run_default_benchmark
@@ -94,3 +95,35 @@ def test_signed_client_invite_token_locks_portal_and_blocks_internal_routes() ->
         },
     )
     assert req_res.status_code == 201
+
+
+def test_client_only_mode_blocks_all_backend_and_operator_routes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify `VAYUOS_CLIENT_ONLY=1` lets anyone use `/portal` while blocking internal sides."""
+    monkeypatch.setenv("VAYUOS_CLIENT_ONLY", "1")
+    app = create_os_app(signing_secret="test-client-only-secret-32bytes")
+    client = TestClient(app)
+
+    # Root redirects directly to customer `/portal`.
+    root_res = client.get("/", follow_redirects=False)
+    assert root_res.status_code == 307
+    assert root_res.headers["location"] == "/portal"
+
+    # Any individual can use `/portal`, `/portal/apps`, and `/portal/plan` freely.
+    assert client.get("/portal").status_code == 200
+    assert client.get("/portal/apps").status_code == 200
+    assert (
+        client.post(
+            "/portal/plan",
+            json={"goal": "Build a personal habit tracker web app with daily summary"},
+        ).status_code
+        == 200
+    )
+
+    # All internal developer, operator, and system APIs are blocked strictly.
+    assert client.get("/workspace").status_code == 403
+    assert client.get("/admin").status_code == 403
+    assert client.get("/workspace/files").status_code == 403
+    assert client.get("/api/v1/directory").status_code == 403
+    assert client.post("/api/v1/compliance/erase", json={"tenant_id": "x"}).status_code == 403

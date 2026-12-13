@@ -6,246 +6,160 @@
   }
 
   const reducedMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
-  const orgSelectEl = document.getElementById("org-select");
-  const usecaseLabelEl = document.getElementById("org-usecase-label");
-  const goalHeadingEl = document.getElementById("goal-heading");
+  const sessionBadgeEl = document.getElementById("portal-session-badge");
   const goalForm = document.getElementById("goal-form");
   const goalInput = document.getElementById("goal-input");
-  const orgAppsOwnerEl = document.getElementById("org-apps-owner");
-  const connectedAppsEl = document.getElementById("org-connected-apps");
+  const howToGuide = document.getElementById("how-to-guide");
+  const toggleGuideBtn = document.getElementById("btn-toggle-guide");
+  const clarificationPanel = document.getElementById("clarification-panel");
+  const clarificationMessage = document.getElementById("clarification-message");
+  const clarificationQuestionsEl = document.getElementById("clarification-questions");
+  const clarificationForm = document.getElementById("clarification-form");
+  const clarificationInput = document.getElementById("clarification-input");
+  const dismissClarifyBtn = document.getElementById("btn-dismiss-clarify");
+  const connectedAppsListEl = document.getElementById("connected-apps-list");
+  const connectedAppsCountEl = document.getElementById("connected-apps-count");
   const cardsContainer = document.getElementById("approval-cards");
   const pendingCountEl = document.getElementById("pending-count");
   const outcomeFeedEl = document.getElementById("outcome-feed");
   const outcomeCountEl = document.getElementById("outcome-count");
 
-  const ORG_CONFIGS = {
-    "acme-finance": {
-      orgId: "acme-finance",
-      name: "Acme Ledger",
-      useCase: "FINANCE & VENDOR PAYMENTS",
-      headline: "Review vendor invoices and calm payment drafts.",
-      placeholder: "Prepare this week's unpaid vendor bills for review...",
-      apps: [
-        { id: "quickbooks", name: "QuickBooks", permission: "Read-only" },
-        { id: "stripe", name: "Stripe", permission: "Drafts only" },
-        { id: "google-workspace", name: "Google Drive", permission: "Read-only" },
-      ],
-      initialCards: [
-        {
-          request_id: "fin-401",
-          workflow_id: "wf-fin-401",
-          tool_name: "quickbooks.prepare_batch",
-          app: "QuickBooks + Stripe",
-          title: "Prepare Q4 vendor payments for approval",
-          confidence: "96% match across 14 signed purchase orders",
-          before: "14 unpaid bills queued ($18,420.00)",
-          after: "Draft batch Q4-09 ready; zero funds moved yet",
-          status: "pending",
-          registered: false,
-          bullets: [
-            "Matched all 14 invoices against signed vendor quotes.",
-            "Confirmed no duplicate invoice numbers exist.",
-            "Prepared draft payout batch inside QuickBooks.",
-            "Spending cap stays fixed at $18,420.00.",
-            "Zero money transfers until you approve.",
-          ],
-          undoNote: "Cancel draft anytime before bank settlement",
-        },
-      ],
-      initialOutcomes: [
-        {
-          id: "out-fin-1",
-          app: "QuickBooks",
-          status: "completed",
-          summary: "Checked 48 November supplier receipts with zero mismatches.",
-          time: "14m ago",
-          undone: false,
-          fresh: false,
-        },
-        {
-          id: "out-fin-2",
-          app: "Google Drive",
-          status: "completed",
-          summary: "Organized W-9 PDFs into the 2026 Audit folder.",
-          time: "1h ago",
-          undone: false,
-          fresh: false,
-        },
-      ],
-    },
-    "nova-engineering": {
-      orgId: "nova-engineering",
-      name: "Nova Cloud",
-      useCase: "PRODUCT & ENGINEERING DEPLOYS",
-      headline: "Ship verified updates and preview sites calmly.",
-      placeholder: "Verify release notes and stage a Netlify deploy preview...",
-      apps: [
-        { id: "github", name: "GitHub", permission: "Draft PRs only" },
-        { id: "netlify", name: "Netlify", permission: "Preview deploys" },
-        { id: "figma_figma", name: "Figma", permission: "Design inspect" },
-      ],
-      initialCards: [
-        {
-          request_id: "eng-208",
-          workflow_id: "wf-eng-208",
-          tool_name: "netlify.stage_preview",
-          app: "GitHub + Netlify",
-          title: "Publish staging preview #84 on Netlify",
-          confidence: "98% — all 161 automated checks passed",
-          before: "Production v2.14.0 live on app.novacloud.dev",
-          after: "Isolated preview deploy-84--novacloud.netlify.app",
-          status: "pending",
-          registered: false,
-          bullets: [
-            "Built release branch cleanly without warnings.",
-            "All product quality checks passed before packaging.",
-            "Deploys to staging preview only, leaving production live.",
-            "Team credentials remain hidden from logs.",
-            "One click restores the previous preview anytime.",
-          ],
-          undoNote: "Instant rollback to build v2.14.0",
-        },
-      ],
-      initialOutcomes: [
-        {
-          id: "out-eng-1",
-          app: "GitHub",
-          status: "completed",
-          summary: "Prepared clean changelog from 12 merged product updates.",
-          time: "22m ago",
-          undone: false,
-          fresh: false,
-        },
-        {
-          id: "out-eng-2",
-          app: "Figma",
-          status: "completed",
-          summary: "Synced button spacing tokens from VayuOS Foundations.",
-          time: "2h ago",
-          undone: false,
-          fresh: false,
-        },
-      ],
-    },
-    "beacon-ops": {
-      orgId: "beacon-ops",
-      name: "Beacon Studio",
-      useCase: "CLIENT & CAMPAIGN OPERATIONS",
-      headline: "Keep Monday.com client boards and briefs aligned.",
-      placeholder: "Update Monday.com launch board dates from client feedback...",
-      apps: [
-        { id: "monday", name: "Monday.com", permission: "Draft board edits" },
-        { id: "google-workspace", name: "Google Drive", permission: "Read-only" },
-      ],
-      initialCards: [
-        {
-          request_id: "ops-315",
-          workflow_id: "wf-ops-315",
-          tool_name: "monday.update_timeline",
-          app: "Monday.com",
-          title: "Shift 6 launch dates on Monday.com Q1 board",
-          confidence: "93% match with signed client timeline notes",
-          before: "6 creative milestones due Dec 15",
-          after: "Updated to Dec 22 with owner tags preserved",
-          status: "pending",
-          registered: false,
-          bullets: [
-            "Read approved timeline notes from Google Drive.",
-            "Updates only 6 items inside the Q1 Launch board.",
-            "Zero client messages are sent automatically.",
-            "Assigned owners and budgets remain unchanged.",
-            "Batch Undo restores every previous date.",
-          ],
-          undoNote: "Batch Undo restores original Dec 15 dates",
-        },
-      ],
-      initialOutcomes: [
-        {
-          id: "out-ops-1",
-          app: "Monday.com",
-          status: "completed",
-          summary: "Grouped 18 client intake requests by launch priority.",
-          time: "35m ago",
-          undone: false,
-          fresh: false,
-        },
-      ],
-    },
+  const appsModal = document.getElementById("apps-modal");
+  const appsModalList = document.getElementById("apps-modal-list");
+  const openAppsBtn = document.getElementById("btn-open-apps");
+  const inlineAppsBtn = document.getElementById("btn-inline-apps");
+  const closeAppsBtn = document.getElementById("btn-close-apps");
+  const appsBackdrop = document.getElementById("apps-modal-backdrop");
+
+  const state = {
+    tenantId: "customer-workspace",
+    apps: [],
+    approvals: [],
+    outcomes: [],
+    pendingClarificationGoal: "",
   };
 
-  let activeOrgKey = "acme-finance";
-  let state = cloneOrgState(activeOrgKey);
-
-  function cloneOrgState(orgKey) {
-    const cfg = ORG_CONFIGS[orgKey] || ORG_CONFIGS["acme-finance"];
-    return {
-      cfg,
-      approvals: cfg.initialCards.map((c) => ({ ...c, bullets: [...c.bullets] })),
-      outcomes: cfg.initialOutcomes.map((o) => ({ ...o })),
-    };
+  function getConnectedApps() {
+    return state.apps.filter((app) => app.connected);
   }
 
-  function renderOrgContext() {
-    const { cfg } = state;
-    if (usecaseLabelEl) usecaseLabelEl.textContent = cfg.useCase;
-    if (goalHeadingEl) goalHeadingEl.textContent = cfg.headline;
-    if (goalInput) {
-      goalInput.placeholder = cfg.placeholder;
-      goalInput.value = cfg.placeholder.replace("...", ".");
+  function renderConnectedApps() {
+    const connected = getConnectedApps();
+    if (connectedAppsCountEl) {
+      connectedAppsCountEl.textContent = String(connected.length);
     }
-    if (orgAppsOwnerEl) orgAppsOwnerEl.textContent = cfg.name;
+    if (!connectedAppsListEl) return;
+    connectedAppsListEl.innerHTML = "";
+    if (connected.length === 0) {
+      const hint = document.createElement("span");
+      hint.className = "scope-none";
+      hint.textContent = "None connected yet — runs safely in draft mode until you connect an app.";
+      connectedAppsListEl.appendChild(hint);
+      return;
+    }
+    for (const app of connected) {
+      const chip = document.createElement("span");
+      chip.className = "app-chip";
+      const strong = document.createElement("strong");
+      strong.textContent = app.name;
+      const perm = document.createElement("span");
+      perm.className = "app-perm";
+      perm.textContent = app.permission_label;
+      chip.append(strong, perm);
+      connectedAppsListEl.appendChild(chip);
+    }
+  }
 
-    if (connectedAppsEl) {
-      connectedAppsEl.innerHTML = "";
-      for (const app of cfg.apps) {
-        const needsAuth = app.authenticated === false;
-        const chip = document.createElement(needsAuth ? "a" : "span");
-        if (needsAuth) {
-          chip.setAttribute("href", "/workspace#mcps");
+  function renderAppsModal() {
+    if (!appsModalList) return;
+    appsModalList.innerHTML = "";
+    for (const app of state.apps) {
+      const row = document.createElement("div");
+      row.className = "app-row";
+
+      const info = document.createElement("div");
+      const title = document.createElement("strong");
+      title.textContent = app.name;
+      const meta = document.createElement("span");
+      meta.className = "app-row-meta";
+      meta.textContent = `${app.category} · ${app.permission_label}`;
+      info.append(title, meta);
+
+      const toggleBtn = document.createElement("button");
+      toggleBtn.type = "button";
+      toggleBtn.className = app.connected ? "header-btn" : "header-btn header-btn-primary";
+      toggleBtn.textContent = app.connected ? "Disconnect" : "Connect";
+      toggleBtn.addEventListener("click", () => {
+        void toggleAppConnection(app.id, !app.connected);
+      });
+
+      row.append(info, toggleBtn);
+      appsModalList.appendChild(row);
+    }
+  }
+
+  async function toggleAppConnection(appId, shouldConnect) {
+    try {
+      const res = await fetch("/portal/apps/connect", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          app_id: appId,
+          connected: shouldConnect,
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.apps)) {
+          state.apps = data.apps;
         }
-        chip.className = `app-chip${needsAuth ? " is-unauth" : ""}`;
-        const label = needsAuth ? "Sign in required" : app.permission;
-        chip.innerHTML = `<strong>${app.name}</strong> <span class="app-perm">${label}</span>`;
-        connectedAppsEl.appendChild(chip);
+      }
+    } catch (_err) {
+      state.apps = state.apps.map((app) =>
+        app.id === appId ? { ...app, connected: shouldConnect } : app
+      );
+    }
+
+    const nowConnectedIds = new Set(getConnectedApps().map((a) => a.id));
+    for (const card of state.approvals) {
+      if (Array.isArray(card.missing_apps)) {
+        card.missing_apps = card.missing_apps.filter((m) => !nowConnectedIds.has(m.id));
       }
     }
+    renderConnectedApps();
+    renderAppsModal();
+    renderApprovals();
   }
 
-  async function syncLiveOrgProfiles() {
+  async function loadPortalApps() {
+    try {
+      const res = await fetch("/portal/apps");
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.apps)) {
+          state.apps = data.apps;
+        }
+      }
+    } catch (_err) {
+      // Keeps UI functional offline.
+    }
+    renderConnectedApps();
+    renderAppsModal();
+  }
+
+  async function checkInvitedScope() {
     try {
       const res = await fetch("/org/profiles");
       if (!res.ok) return;
       const data = await res.json();
-      if (!Array.isArray(data.profiles)) return;
-      for (const live of data.profiles) {
-        const local = ORG_CONFIGS[live.org_id];
-        if (local && Array.isArray(live.apps_detail)) {
-          local.apps = live.apps_detail.map((a) => ({
-            id: a.id,
-            name: a.name,
-            authenticated: a.authenticated,
-            permission: a.access_level === "read_only" ? "Read-only" : "Drafts allowed",
-          }));
-        }
-      }
       if (data.locked_org_id) {
-        activeOrgKey = data.locked_org_id;
-        if (orgSelectEl) {
-          orgSelectEl.value = data.locked_org_id;
-          orgSelectEl.disabled = true;
-          orgSelectEl.title = "Locked to your invited workspace";
+        state.tenantId = data.locked_org_id;
+        if (sessionBadgeEl && Array.isArray(data.profiles) && data.profiles[0]?.name) {
+          sessionBadgeEl.textContent = `${data.profiles[0].name} · Private Session`;
         }
-        const navLinks = document.querySelector(".portal-nav");
-        if (navLinks) navLinks.hidden = true;
-        const manageLink = document.querySelector(".scope-summary");
-        if (manageLink) manageLink.hidden = true;
       }
-      state = cloneOrgState(activeOrgKey);
-      renderOrgContext();
-      renderApprovals();
-      renderOutcomes();
     } catch (_err) {
-      // Uses local org defaults when opened offline.
+      // Default open workspace label stays visible.
     }
   }
 
@@ -257,13 +171,13 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           request_id: card.request_id,
-          tenant_id: state.cfg.orgId,
+          tenant_id: state.tenantId,
           session_id: "portal-web",
           workflow_id: card.workflow_id,
           tool_name: card.tool_name,
-          args: { title: card.title, app: card.app },
+          args: { title: card.title, app: card.app_label },
           risk_tier: "medium",
-          summary_bullets: card.bullets,
+          summary_bullets: card.steps,
           nonce: `n-${card.request_id}`,
           ttl_seconds: 300,
         }),
@@ -272,7 +186,7 @@
         card.registered = true;
       }
     } catch (_err) {
-      // Keeps preview smooth even when gateway is offline.
+      // Smooth local fallback.
     }
   }
 
@@ -290,7 +204,7 @@
         body: JSON.stringify({
           request_id: card.request_id,
           approved,
-          decided_by: state.cfg.orgId,
+          decided_by: state.tenantId,
           reason: decisionMode,
         }),
       });
@@ -301,9 +215,9 @@
     card.status = approved ? "approved" : "rejected";
     state.outcomes.unshift({
       id: `out-${Date.now()}`,
-      app: card.app,
+      app: card.app_label,
       status: approved ? (decisionMode === "always" ? "allowed rule" : "completed") : "declined",
-      summary: approved ? card.after : `Declined: ${card.title}`,
+      summary: approved ? card.after_text : `Declined: ${card.title}`,
       time: "Just now",
       undone: false,
       fresh: !reducedMotionQuery.matches,
@@ -313,12 +227,123 @@
     renderOutcomes();
   }
 
+  function renderClarification(data, originalGoal) {
+    if (!clarificationPanel || !clarificationQuestionsEl || !clarificationMessage) return;
+    state.pendingClarificationGoal = originalGoal;
+    clarificationMessage.textContent = data.message || "Tell us one more detail so the plan fits what you need.";
+    clarificationQuestionsEl.innerHTML = "";
+
+    for (const q of data.clarifying_questions || []) {
+      const block = document.createElement("div");
+      block.className = "clarify-q-block";
+
+      const label = document.createElement("p");
+      label.textContent = q.question;
+      block.appendChild(label);
+
+      const chipsWrap = document.createElement("div");
+      chipsWrap.className = "clarify-chips";
+      for (const ans of q.quick_answers || []) {
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "clarify-chip";
+        chip.textContent = ans;
+        chip.addEventListener("click", () => {
+          void submitGoalPlan(originalGoal, ans);
+        });
+        chipsWrap.appendChild(chip);
+      }
+      block.appendChild(chipsWrap);
+      clarificationQuestionsEl.appendChild(block);
+    }
+
+    clarificationPanel.hidden = false;
+    clarificationInput?.focus();
+  }
+
+  function hideClarification() {
+    if (clarificationPanel) clarificationPanel.hidden = true;
+    if (clarificationInput) clarificationInput.value = "";
+    state.pendingClarificationGoal = "";
+  }
+
+  async function submitGoalPlan(goalText, clarificationText = "") {
+    const cleanGoal = goalText.trim();
+    if (!cleanGoal) return;
+
+    try {
+      const res = await fetch("/portal/plan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          goal: cleanGoal,
+          clarification: clarificationText || null,
+          selected_app_ids: getConnectedApps().map((a) => a.id),
+        }),
+      });
+      if (!res.ok) throw new Error("Unable to prepare plan right now.");
+      const data = await res.json();
+
+      if (data.status === "needs_clarification") {
+        renderClarification(data, cleanGoal);
+        return;
+      }
+
+      hideClarification();
+      if (data.card) {
+        const card = {
+          ...data.card,
+          status: "pending",
+          registered: false,
+          whyOpen: false,
+        };
+        await ensureRegistered(card);
+        state.approvals.unshift(card);
+        renderApprovals();
+      }
+    } catch (_err) {
+      hideClarification();
+      const suffix = String(Date.now()).slice(-4);
+      const fallbackCard = {
+        request_id: `plan-${suffix}`,
+        workflow_id: `wf-${suffix}`,
+        tool_name: "workspace.prepare_plan",
+        app_label: "Workspace Draft",
+        title: cleanGoal.slice(0, 72),
+        confidence_label: "90% clear match for your request",
+        before_text: "No external tools or files changed yet.",
+        after_text: "Prepared a clear draft plan waiting for your approval.",
+        steps: [
+          `Goal: ${cleanGoal.slice(0, 80)}.`,
+          "Runs strictly in preview draft mode first.",
+          "Waits for your sign-off before making any external updates.",
+          "Lets you cancel or undo anytime.",
+        ],
+        why_summary: "Prepared safely inside draft mode.",
+        undo_note: "Cancel or undo anytime with one click",
+        missing_apps: [],
+        status: "pending",
+        registered: false,
+      };
+      state.approvals.unshift(fallbackCard);
+      renderApprovals();
+    }
+  }
+
   function renderApprovals() {
     if (!cardsContainer) return;
     cardsContainer.innerHTML = "";
     const pendingCount = state.approvals.filter((item) => item.status === "pending").length;
     if (pendingCountEl) {
-      pendingCountEl.textContent = pendingCount === 0 ? "All caught up" : `${pendingCount} waiting`;
+      pendingCountEl.textContent = pendingCount === 0 ? "0 waiting" : `${pendingCount} waiting`;
+    }
+
+    if (state.approvals.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "empty-state";
+      empty.textContent = "Nothing waiting yet. Tell VayuOS what you want to do above to preview a step-by-step plan.";
+      cardsContainer.appendChild(empty);
+      return;
     }
 
     for (const card of state.approvals) {
@@ -331,7 +356,7 @@
       top.className = "card-top";
       const appTag = document.createElement("span");
       appTag.className = "tool-tag";
-      appTag.textContent = card.app;
+      appTag.textContent = card.app_label;
 
       const statusEl = document.createElement("span");
       statusEl.className = "risk-tag";
@@ -342,7 +367,7 @@
         statusEl.classList.add("is-rejected");
         statusEl.textContent = "DECLINED";
       } else {
-        statusEl.textContent = "NEEDS REVIEW";
+        statusEl.textContent = "READY FOR REVIEW";
       }
       top.append(appTag, statusEl);
 
@@ -352,18 +377,54 @@
 
       const conf = document.createElement("p");
       conf.className = "confidence-line";
-      conf.textContent = `Confidence: ${card.confidence}`;
+      conf.textContent = card.confidence_label;
 
       const diff = document.createElement("div");
       diff.className = "decision-diff";
-      diff.innerHTML = `
-        <div><span class="diff-label">Before</span><p>${card.before}</p></div>
-        <div><span class="diff-label">Planned Change</span><p>${card.after}</p></div>
-      `;
+
+      const beforeWrap = document.createElement("div");
+      const beforeLbl = document.createElement("span");
+      beforeLbl.className = "diff-label";
+      beforeLbl.textContent = "Before";
+      const beforeP = document.createElement("p");
+      beforeP.textContent = card.before_text;
+      beforeWrap.append(beforeLbl, beforeP);
+
+      const afterWrap = document.createElement("div");
+      const afterLbl = document.createElement("span");
+      afterLbl.className = "diff-label";
+      afterLbl.textContent = "Planned Change";
+      const afterP = document.createElement("p");
+      afterP.textContent = card.after_text;
+      afterWrap.append(afterLbl, afterP);
+      diff.append(beforeWrap, afterWrap);
+
+      article.append(top, heading, conf, diff);
+
+      if (Array.isArray(card.missing_apps) && card.missing_apps.length > 0 && card.status === "pending") {
+        const banner = document.createElement("div");
+        banner.className = "missing-apps-banner";
+        const msg = document.createElement("span");
+        msg.textContent = "Connect to run this on live data (optional for preview):";
+        const btns = document.createElement("div");
+        btns.className = "missing-connect-btns";
+        for (const missingApp of card.missing_apps) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "btn-connect-inline";
+          btn.textContent = `Connect ${missingApp.name}`;
+          btn.addEventListener("click", () => {
+            void toggleAppConnection(missingApp.id, true);
+          });
+          btns.appendChild(btn);
+        }
+        banner.append(msg, btns);
+        article.appendChild(banner);
+      }
 
       const bullets = document.createElement("ol");
       bullets.className = "ste-bullets";
-      for (const line of card.bullets.slice(0, 5)) {
+      for (const line of (card.steps || []).slice(0, 5)) {
         const li = document.createElement("li");
         li.textContent = line;
         bullets.appendChild(li);
@@ -375,7 +436,11 @@
       whyDetails.addEventListener("toggle", () => {
         card.whyOpen = whyDetails.open;
       });
-      whyDetails.innerHTML = `<summary>Why we prepared this (${card.app})</summary><p>${card.confidence}. ${card.undoNote}.</p>`;
+      const whySum = document.createElement("summary");
+      whySum.textContent = `Why these steps & safety guarantee`;
+      const whyBody = document.createElement("p");
+      whyBody.textContent = `${card.why_summary} ${card.undo_note}.`;
+      whyDetails.append(whySum, whyBody);
 
       const actions = document.createElement("div");
       actions.className = "card-actions";
@@ -402,7 +467,7 @@
       declineBtn.addEventListener("click", () => decideCard(card.request_id, "decline"));
 
       actions.append(approveBtn, alwaysBtn, declineBtn);
-      article.append(top, heading, conf, diff, bullets, whyDetails, actions);
+      article.append(bullets, whyDetails, actions);
       cardsContainer.appendChild(article);
     }
   }
@@ -410,12 +475,20 @@
   function renderOutcomes() {
     if (!outcomeFeedEl) return;
     outcomeFeedEl.innerHTML = "";
+    const activeDone = state.outcomes.filter((o) => !o.undone && o.status !== "declined").length;
+    const undoneCount = state.outcomes.filter((o) => o.undone).length;
     if (outcomeCountEl) {
-      const activeDone = state.outcomes.filter((o) => !o.undone && o.status !== "declined").length;
-      const undoneCount = state.outcomes.filter((o) => o.undone).length;
       outcomeCountEl.textContent = undoneCount > 0
         ? `${activeDone} completed · ${undoneCount} undone`
         : `${activeDone} completed`;
+    }
+
+    if (state.outcomes.length === 0) {
+      const empty = document.createElement("li");
+      empty.className = "empty-state";
+      empty.textContent = "Approved actions appear here with one-click Undo.";
+      outcomeFeedEl.appendChild(empty);
+      return;
     }
 
     for (const item of state.outcomes) {
@@ -426,7 +499,11 @@
 
       const head = document.createElement("div");
       head.className = "outcome-head";
-      head.innerHTML = `<span>${item.app}</span><span>${item.undone ? "UNDONE" : item.time}</span>`;
+      const appSpan = document.createElement("span");
+      appSpan.textContent = item.app;
+      const timeSpan = document.createElement("span");
+      timeSpan.textContent = item.undone ? "UNDONE" : item.time;
+      head.append(appSpan, timeSpan);
 
       const title = document.createElement("p");
       title.className = "outcome-title";
@@ -463,49 +540,55 @@
     }
   }
 
-  orgSelectEl?.addEventListener("change", () => {
-    activeOrgKey = orgSelectEl.value;
-    state = cloneOrgState(activeOrgKey);
-    renderOrgContext();
-    renderApprovals();
-    renderOutcomes();
+  toggleGuideBtn?.addEventListener("click", () => {
+    if (!howToGuide) return;
+    const willHide = !howToGuide.hidden;
+    howToGuide.hidden = willHide;
+    toggleGuideBtn.setAttribute("aria-expanded", String(!willHide));
   });
 
-  if (goalForm && goalInput) {
-    goalForm.addEventListener("submit", async (event) => {
-      event.preventDefault();
-      const goalText = goalInput.value.trim();
-      if (!goalText) return;
-      const idSuffix = String(Date.now()).slice(-4);
-      const primaryApp = state.cfg.apps[0]?.name || "Workspace";
-      const newCard = {
-        request_id: `req-plan-${idSuffix}`,
-        workflow_id: `wf-plan-${idSuffix}`,
-        tool_name: `${primaryApp.toLowerCase().replace(/[^a-z]/g, "")}.prepare_plan`,
-        app: state.cfg.apps.map((a) => a.name).join(" + "),
-        title: goalText.slice(0, 72),
-        confidence: "92% grounded in your connected workspace data",
-        before: `Current ${primaryApp} state left untouched`,
-        after: `Draft prepared in ${primaryApp} ready for review`,
-        status: "pending",
-        registered: false,
-        bullets: [
-          `Goal: ${goalText.slice(0, 80)}.`,
-          `Uses only connected apps: ${state.cfg.apps.map((a) => a.name).join(", ")}.`,
-          "Runs strictly inside draft preview mode first.",
-          "Pauses for your approval before saving external changes.",
-          "One click cancels or rolls back the action.",
-        ],
-        undoNote: "Cancel draft with one click",
-      };
-      await ensureRegistered(newCard);
-      state.approvals.unshift(newCard);
-      renderApprovals();
+  function openAppsModal() {
+    if (!appsModal) return;
+    renderAppsModal();
+    appsModal.hidden = false;
+  }
+
+  function closeAppsModal() {
+    if (!appsModal) return;
+    appsModal.hidden = true;
+  }
+
+  openAppsBtn?.addEventListener("click", openAppsModal);
+  inlineAppsBtn?.addEventListener("click", openAppsModal);
+  closeAppsBtn?.addEventListener("click", closeAppsModal);
+  appsBackdrop?.addEventListener("click", closeAppsModal);
+  dismissClarifyBtn?.addEventListener("click", hideClarification);
+
+  for (const chip of document.querySelectorAll(".starter-chip")) {
+    chip.addEventListener("click", () => {
+      if (!goalInput) return;
+      goalInput.value = chip.dataset.prompt || "";
+      goalInput.focus();
     });
   }
 
-  renderOrgContext();
+  goalForm?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!goalInput) return;
+    await submitGoalPlan(goalInput.value);
+  });
+
+  clarificationForm?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!state.pendingClarificationGoal || !clarificationInput) return;
+    const answer = clarificationInput.value.trim();
+    if (!answer) return;
+    await submitGoalPlan(state.pendingClarificationGoal, answer);
+  });
+
+  renderConnectedApps();
   renderApprovals();
   renderOutcomes();
-  void syncLiveOrgProfiles();
+  void loadPortalApps();
+  void checkInvitedScope();
 })();

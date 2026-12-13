@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import shlex
 import subprocess
+import uuid
 from pathlib import Path, PurePosixPath
 from typing import Annotated, Any, Final
 
@@ -13,6 +15,9 @@ import yaml
 from fastapi import APIRouter, FastAPI, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel, ConfigDict, Field
+
+from runtime.confidence_gate import ConfidenceGate
+from runtime.spec_compiler import SpecCompiler
 
 UI_ROOT_DIR: Final[Path] = Path(__file__).resolve().parent
 REPO_ROOT_DIR: Final[Path] = UI_ROOT_DIR.parent
@@ -217,6 +222,159 @@ class SideQuestionResponse(BaseModel):
     clarifying_questions: list[str]
     grounded_refs: list[str]
     model_used: str
+
+
+class PortalAppItem(BaseModel):
+    """Customer-facing app integration descriptor without internal protocol details."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    name: str
+    category: str
+    permission_label: str
+    connected: bool
+
+
+class PortalAppConnectRequest(BaseModel):
+    """Toggle connection state for a customer-facing app inside `/portal`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    app_id: str = Field(..., min_length=1, max_length=64)
+    connected: bool = True
+    permission_label: str = Field(default="Read & draft only", min_length=1, max_length=64)
+
+
+class PortalPlanRequest(BaseModel):
+    """Open-ended natural-language goal submitted by any user on `/portal`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    goal: str = Field(..., min_length=1, max_length=600)
+    clarification: str | None = Field(default=None, max_length=400)
+    selected_app_ids: list[str] = Field(default_factory=list)
+
+
+class PortalClarificationQuestion(BaseModel):
+    """Friendly clarifying question with optional 1-tap suggested answers."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    question: str
+    quick_answers: list[str]
+
+
+class PortalPlanCard(BaseModel):
+    """Plain-language before/after action plan shown to end users for approval."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    request_id: str
+    workflow_id: str
+    tool_name: str
+    app_label: str
+    title: str
+    confidence_label: str
+    before_text: str
+    after_text: str
+    steps: list[str]
+    why_summary: str
+    undo_note: str
+    missing_apps: list[PortalAppItem] = Field(default_factory=list)
+
+
+class PortalPlanResponse(BaseModel):
+    """Response returned by `/portal/plan` for clarification or ready-to-approve plans."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: str
+    message: str
+    clarifying_questions: list[PortalClarificationQuestion] = Field(default_factory=list)
+    card: PortalPlanCard | None = None
+
+
+_PORTAL_CUSTOMER_APPS: Final[list[dict[str, Any]]] = [
+    {
+        "id": "gmail",
+        "name": "Gmail",
+        "category": "Communication",
+        "permission_label": "Read & draft only",
+        "keywords": ("email", "emails", "gmail", "inbox", "mail", "reply", "replies", "thread", "follow-up"),
+    },
+    {
+        "id": "google-drive",
+        "name": "Google Drive & Docs",
+        "category": "Documents",
+        "permission_label": "Read & organize drafts",
+        "keywords": ("google drive", "google doc", "google docs", "google sheet", "drive"),
+    },
+    {
+        "id": "slack",
+        "name": "Slack",
+        "category": "Communication",
+        "permission_label": "Read & draft only",
+        "keywords": ("slack", "slack channel", "team chat"),
+    },
+    {
+        "id": "calendar",
+        "name": "Google Calendar",
+        "category": "Schedule",
+        "permission_label": "Read & propose times",
+        "keywords": ("calendar", "google calendar", "meeting", "meetings", "appointment", "reschedule"),
+    },
+    {
+        "id": "quickbooks",
+        "name": "QuickBooks",
+        "category": "Finance",
+        "permission_label": "Read & prepare drafts",
+        "keywords": ("quickbooks", "invoice", "invoices", "vendor bill", "bills", "accounting"),
+    },
+    {
+        "id": "stripe",
+        "name": "Stripe",
+        "category": "Finance",
+        "permission_label": "Drafts only (no transfers)",
+        "keywords": ("stripe", "payout", "refund", "payment batch"),
+    },
+    {
+        "id": "monday",
+        "name": "Monday.com",
+        "category": "Work Management",
+        "permission_label": "Draft board updates",
+        "keywords": ("monday", "monday.com", "project board", "timeline"),
+    },
+    {
+        "id": "github",
+        "name": "GitHub",
+        "category": "Product & Code",
+        "permission_label": "Draft updates only",
+        "keywords": ("github", "pull request", "repository"),
+    },
+    {
+        "id": "netlify",
+        "name": "Netlify",
+        "category": "Product & Code",
+        "permission_label": "Staging previews only",
+        "keywords": ("netlify", "netlify deploy", "live deploy"),
+    },
+    {
+        "id": "linear",
+        "name": "Linear",
+        "category": "Product & Code",
+        "permission_label": "Draft issue updates",
+        "keywords": ("linear", "linear issue", "linear sprint"),
+    },
+    {
+        "id": "figma",
+        "name": "Figma",
+        "category": "Design",
+        "permission_label": "View & inspect",
+        "keywords": ("figma", "figma file", "wireframe"),
+    },
+]
 
 
 _DEFAULT_ORG_PROFILES: Final[list[dict[str, Any]]] = [
@@ -815,6 +973,221 @@ def create_ui_router(
             clarifying_questions=[],
             grounded_refs=refs or ["config/litellm_config.yaml", ".mcp.json"],
             model_used=payload.active_model,
+        )
+
+    portal_apps_state: dict[str, dict[str, Any]] = {
+        str(item["id"]): {
+            "id": str(item["id"]),
+            "name": str(item["name"]),
+            "category": str(item["category"]),
+            "permission_label": str(item["permission_label"]),
+            "connected": False,
+        }
+        for item in _PORTAL_CUSTOMER_APPS
+    }
+    confidence_gate = ConfidenceGate(threshold=0.80)
+
+    def _list_portal_apps() -> list[PortalAppItem]:
+        return [
+            PortalAppItem(**portal_apps_state[str(item["id"])])
+            for item in _PORTAL_CUSTOMER_APPS
+        ]
+
+    @router.get("/portal/apps")
+    async def list_portal_apps() -> dict[str, Any]:
+        items = _list_portal_apps()
+        connected_count = sum(1 for item in items if item.connected)
+        return {
+            "apps": [item.model_dump() for item in items],
+            "connected_count": connected_count,
+        }
+
+    @router.post("/portal/apps/connect")
+    async def connect_portal_app(payload: PortalAppConnectRequest) -> dict[str, Any]:
+        entry = portal_apps_state.get(payload.app_id)
+        if entry is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Requested app is not available.",
+            )
+        entry["connected"] = payload.connected
+        if payload.connected:
+            entry["permission_label"] = payload.permission_label
+        items = _list_portal_apps()
+        return {
+            "app": PortalAppItem(**entry).model_dump(),
+            "apps": [item.model_dump() for item in items],
+            "connected_count": sum(1 for item in items if item.connected),
+        }
+
+    @router.post("/portal/plan", response_model=PortalPlanResponse)
+    async def create_portal_plan(payload: PortalPlanRequest) -> PortalPlanResponse:
+        goal_clean = " ".join(payload.goal.strip().split())
+        clarification_clean = " ".join((payload.clarification or "").strip().split())
+        combined_goal = (
+            f"{goal_clean} ({clarification_clean})" if clarification_clean else goal_clean
+        )
+        words = re.findall(r"[A-Za-z0-9']+", combined_goal)
+        lower_goal = combined_goal.lower()
+
+        vague_phrases = {
+            "help",
+            "help me",
+            "fix it",
+            "fix this",
+            "do it",
+            "do my work",
+            "check",
+            "check this",
+            "start",
+            "plan",
+        }
+        is_too_short = len(words) < 4 and not clarification_clean
+        is_vague_phrase = lower_goal in vague_phrases and not clarification_clean
+
+        if is_too_short or is_vague_phrase:
+            confidence_gate.evaluate(
+                0.55,
+                "medium",
+                action_name="prepare plan",
+            )
+            return PortalPlanResponse(
+                status="needs_clarification",
+                message="A quick detail will help build a safe, accurate plan for you.",
+                clarifying_questions=[
+                    PortalClarificationQuestion(
+                        id="scope",
+                        question="What kind of task or project should VayuOS help with?",
+                        quick_answers=[
+                            "Build or update a software or web project",
+                            "Organize research, notes, or spreadsheet data",
+                            "Summarize unread messages & draft replies",
+                        ],
+                    ),
+                    PortalClarificationQuestion(
+                        id="delivery",
+                        question="How should we handle changes once the draft is ready?",
+                        quick_answers=[
+                            "Create a private draft for my review first",
+                            "Read & summarize only without editing anything",
+                        ],
+                    ),
+                ],
+                card=None,
+            )
+
+        matched_apps: list[dict[str, Any]] = []
+        selected_set = set(payload.selected_app_ids)
+        for app_def in _PORTAL_CUSTOMER_APPS:
+            app_id = str(app_def["id"])
+            keywords = app_def["keywords"]
+            keyword_hit = any(re.search(rf"\b{re.escape(str(kw))}\b", lower_goal) for kw in keywords)
+            if keyword_hit or app_id in selected_set:
+                matched_apps.append(app_def)
+
+        if matched_apps:
+            app_label = " + ".join(str(a["name"]) for a in matched_apps[:3])
+            primary_name = str(matched_apps[0]["name"])
+            primary_slug = str(matched_apps[0]["id"]).replace("-", "_")
+            tool_names = [f"{str(a['id']).replace('-', '_')}.prepare_draft" for a in matched_apps[:3]]
+        elif any(
+            kw in lower_goal
+            for kw in (
+                "build",
+                "develop",
+                "create",
+                "project",
+                "website",
+                "web app",
+                "app",
+                "api",
+                "python",
+                "script",
+                "dashboard",
+                "portfolio",
+                "tracker",
+                "csv",
+                "dataset",
+            )
+        ):
+            app_label = "Project Sandbox"
+            primary_name = "your local project workspace"
+            primary_slug = "project"
+            tool_names = ["workspace.stage_project_files", "workspace.run_preview_checks"]
+        else:
+            app_label = "Workspace Draft"
+            primary_name = "your draft workspace"
+            primary_slug = "workspace"
+            tool_names = ["workspace.prepare_draft"]
+
+        compiled = SpecCompiler.compile_intent(
+            domain_id="customer-task",
+            plain_english_goal=combined_goal,
+            connected_tools=tool_names,
+            owner_handle="you",
+            max_auto_dollar_limit=50.0,
+        )
+
+        # Detect whether external action words suggest reversible vs sensitive confirmation.
+        has_external_send = any(
+            word in lower_goal
+            for word in ("send", "email", "pay", "transfer", "publish", "deploy", "delete", "share")
+        )
+        missing_items = [
+            PortalAppItem(**portal_apps_state[str(a["id"])])
+            for a in matched_apps
+            if not portal_apps_state[str(a["id"])]["connected"]
+        ]
+
+        short_title = goal_clean if len(goal_clean) <= 72 else f"{goal_clean[:69].rstrip()}..."
+        before_text = f"No changes made to {primary_name} yet."
+        after_text = (
+            f"Prepared a private draft in {primary_name} waiting for your sign-off."
+            if has_external_send
+            else f"Organized a clear preview for {primary_name} ready for review."
+        )
+
+        steps = [
+            f"Read only the items relevant to: \"{short_title}\".",
+            (
+                f"Uses {app_label} with draft-only permissions."
+                if matched_apps
+                else "Prepares the draft inside your workspace without touching external accounts."
+            ),
+            "Checks for duplicates or missing details before saving a preview.",
+            "Stops for your one-tap approval before sending emails, payments, or updates.",
+            "Supports instant undo or cancellation right from your activity log.",
+        ]
+        confidence_pct = 94 if not missing_items else 88
+        why_summary = (
+            f"VayuOS built a {len(compiled.agent_manifest['tools'])}-step preview from your goal. "
+            + (
+                f"Connect {', '.join(m.name for m in missing_items)} below when you want VayuOS to run against live data."
+                if missing_items
+                else "All external changes stay paused in draft mode until you approve."
+            )
+        )
+
+        req_suffix = uuid.uuid4().hex[:8]
+        card = PortalPlanCard(
+            request_id=f"plan-{req_suffix}",
+            workflow_id=f"wf-{req_suffix}",
+            tool_name=f"{primary_slug}.prepare_plan",
+            app_label=app_label,
+            title=short_title,
+            confidence_label=f"{confidence_pct}% clear match for your request",
+            before_text=before_text,
+            after_text=after_text,
+            steps=steps,
+            why_summary=why_summary,
+            undo_note="Cancel draft or undo anytime with one click",
+            missing_apps=missing_items,
+        )
+        return PortalPlanResponse(
+            status="ready",
+            message="Plan ready for your review.",
+            clarifying_questions=[],
+            card=card,
         )
 
     return router

@@ -47,9 +47,9 @@
   const tabs = [
     {
       id: "tab-1",
-      title: "Acme · Finance Approvals",
+      title: "Assistant · Open Canvas",
       view: "portal",
-      scopes: "QuickBooks, Stripe, Drive",
+      scopes: "Draft Mode (Optional)",
       status: "sess-win11-local",
     },
     {
@@ -144,9 +144,9 @@
     const id = `tab-${tabCounter}`;
     tabs.push({
       id,
-      title: `Workspace Task #${tabCounter}`,
+      title: `Task #${tabCounter}`,
       view: "portal",
-      scopes: "org-scoped",
+      scopes: "optional-apps",
       status: activeSessionId,
     });
     selectTab(id);

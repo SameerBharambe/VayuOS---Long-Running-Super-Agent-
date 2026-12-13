@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>VayuOS — Assistant Workspace</title>
+  <title>VayuOS — Assistant</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -13,22 +13,17 @@
   <header class="portal-header">
     <div class="portal-shell header-row">
       <div class="header-left">
-        <a href="/" class="workspace-brand">VayuOS</a>
-        <div class="org-switcher">
-          <label class="sr-only" for="org-select">Organization workspace</label>
-          <select id="org-select" class="org-select" aria-label="Switch organization workspace">
-            <option value="acme-finance">Acme Ledger · Finance</option>
-            <option value="nova-engineering">Nova Cloud · Engineering</option>
-            <option value="beacon-ops">Beacon Studio · Operations</option>
-          </select>
-        </div>
+        <span class="workspace-brand">VayuOS</span>
+        <span class="session-chip" id="portal-session-badge">Assistant</span>
       </div>
-      <nav class="portal-nav" aria-label="Workspace navigation">
-        <a href="/workspace">Builder Workspace</a>
-        <a href="/">Overview</a>
-        <a href="/portal" class="is-current" aria-current="page">Team Assistant</a>
-        <a href="/admin">Operations Console</a>
-      </nav>
+      <div class="header-actions">
+        <button type="button" id="btn-toggle-guide" class="header-btn" aria-expanded="true">
+          How to use
+        </button>
+        <button type="button" id="btn-open-apps" class="header-btn header-btn-primary">
+          Connect apps (<span id="connected-apps-count">0</span>)
+        </button>
+      </div>
     </div>
   </header>
 
@@ -36,30 +31,95 @@
     <section class="goal-panel" aria-labelledby="goal-heading">
       <div class="panel-header">
         <div>
-          <p class="eyebrow" id="org-usecase-label">FINANCE &amp; VENDOR PAYMENTS</p>
-          <h1 id="goal-heading" class="portal-title">Review vendor invoices and calm payment drafts.</h1>
+          <p class="eyebrow">TELL US WHAT YOU NEED DONE</p>
+          <h1 id="goal-heading" class="portal-title">What would you like help with today?</h1>
+          <p class="portal-subtitle">
+            Type any task in your own words. VayuOS prepares a clear plan, asks if anything is ambiguous, and waits for your approval before changing anything.
+          </p>
         </div>
-        <span class="ste-badge" id="trust-pill">Protected &amp; Reversible</span>
+        <span class="ste-badge" id="trust-pill">Drafts first · Always undoable</span>
       </div>
 
       <form id="goal-form" class="goal-form">
-        <label class="sr-only" for="goal-input">Describe what you need help with</label>
+        <label class="sr-only" for="goal-input">Describe what you would like VayuOS to do</label>
         <input
           id="goal-input"
           class="goal-input"
           type="text"
-          maxlength="220"
-          value="Prepare this week's unpaid vendor bills for review without sending payments."
-          placeholder="Ask your assistant to prepare a draft or check records..."
+          maxlength="500"
+          placeholder="Ask anything — e.g. summarize unread client emails, check weekly bills, or organize meeting notes..."
+          autocomplete="off"
           required
         >
-        <button type="submit" class="btn-stage">Prepare Plan</button>
+        <button type="submit" id="btn-create-plan" class="btn-stage">Create Plan</button>
       </form>
 
-      <div class="scope-bar" aria-label="Connected tools for this team">
-        <span class="scope-label">Connected apps for <strong id="org-apps-owner">Acme Ledger</strong>:</span>
-        <div id="org-connected-apps" class="connected-apps-list"></div>
-        <a href="/workspace#mcps" class="scope-summary">Manage connections &rarr;</a>
+      <div class="starter-row" aria-label="Example prompts you can try">
+        <span class="starter-label">Try asking:</span>
+        <button type="button" class="starter-chip" data-prompt="Build a personal portfolio and expense tracker web app with a local preview before publishing.">
+          Build a web project
+        </button>
+        <button type="button" class="starter-chip" data-prompt="Organize my project notes in Google Drive into a clean summary and step-by-step checklist.">
+          Organize notes &amp; docs
+        </button>
+        <button type="button" class="starter-chip" data-prompt="Summarize unread emails in Gmail and prepare calm draft replies without sending yet.">
+          Draft email replies
+        </button>
+        <button type="button" class="starter-chip" data-prompt="Help">
+          See smart clarification
+        </button>
+      </div>
+
+      <div id="how-to-guide" class="guide-strip" aria-label="How VayuOS works">
+        <div class="guide-step">
+          <span class="guide-num">1</span>
+          <div>
+            <strong>Describe any project or task</strong>
+            <p>Write in plain language — build an app, analyze files, or automate chores.</p>
+          </div>
+        </div>
+        <div class="guide-step">
+          <span class="guide-num">2</span>
+          <div>
+            <strong>Clarify &amp; connect optionally</strong>
+            <p>Answer quick questions if ambiguous and connect apps only if your task needs them.</p>
+          </div>
+        </div>
+        <div class="guide-step">
+          <span class="guide-num">3</span>
+          <div>
+            <strong>Preview before approval</strong>
+            <p>Review exact Before &amp; After changes, approve once, or undo anytime.</p>
+          </div>
+        </div>
+      </div>
+
+      <div id="clarification-panel" class="clarification-panel" hidden aria-live="polite">
+        <div class="clarification-head">
+          <div>
+            <p class="eyebrow">QUICK CLARIFICATION</p>
+            <h2 class="clarification-title" id="clarification-message">A quick detail will help build a safe plan.</h2>
+          </div>
+          <button type="button" id="btn-dismiss-clarify" class="btn-link">Cancel</button>
+        </div>
+        <div id="clarification-questions" class="clarification-questions"></div>
+        <form id="clarification-form" class="clarification-form">
+          <label class="sr-only" for="clarification-input">Add your details</label>
+          <input
+            id="clarification-input"
+            class="goal-input"
+            type="text"
+            maxlength="360"
+            placeholder="Or type a short answer in your own words..."
+          >
+          <button type="submit" class="btn-stage">Finish Plan</button>
+        </form>
+      </div>
+
+      <div class="scope-bar" aria-label="Your connected apps">
+        <span class="scope-label">Active apps:</span>
+        <div id="connected-apps-list" class="connected-apps-list"></div>
+        <button type="button" id="btn-inline-apps" class="scope-summary">Choose apps &rarr;</button>
       </div>
     </section>
 
@@ -70,7 +130,7 @@
             <p class="eyebrow">CLEAR PREVIEW BEFORE ACTION</p>
             <h2 id="approvals-heading" class="section-title">Waiting for your decision</h2>
           </div>
-          <span class="queue-count" id="pending-count">1 waiting</span>
+          <span class="queue-count" id="pending-count">0 waiting</span>
         </div>
 
         <div id="approval-cards" class="approval-list" aria-live="polite"></div>
@@ -82,13 +142,30 @@
             <p class="eyebrow">RECENT ACTIVITY</p>
             <h2 id="outcomes-heading" class="section-title">Completed &amp; Undoable</h2>
           </div>
-          <span class="mono-meta" id="outcome-count">2 completed</span>
+          <span class="mono-meta" id="outcome-count">0 completed</span>
         </div>
 
         <ol id="outcome-feed" class="outcome-feed" aria-live="polite"></ol>
       </aside>
     </div>
   </main>
+
+  <div id="apps-modal" class="apps-modal" role="dialog" aria-modal="true" aria-labelledby="apps-modal-title" hidden>
+    <div class="apps-modal-backdrop" id="apps-modal-backdrop"></div>
+    <div class="apps-modal-card">
+      <div class="apps-modal-head">
+        <div>
+          <p class="eyebrow">YOUR CONNECTED TOOLS</p>
+          <h2 id="apps-modal-title" class="section-title">Connect only what you want VayuOS to use</h2>
+        </div>
+        <button type="button" id="btn-close-apps" class="header-btn">Done</button>
+      </div>
+      <p class="modal-note">
+        You can change permissions or disconnect any app anytime. External actions always pause as a draft for your approval first.
+      </p>
+      <div id="apps-modal-list" class="apps-modal-list"></div>
+    </div>
+  </div>
 
   <script src="/ui/customer_portal/portal.js" defer></script>
 </body>

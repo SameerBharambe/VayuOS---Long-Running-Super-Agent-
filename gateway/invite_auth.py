@@ -22,6 +22,9 @@ INVITE_COOKIE_NAME: Final[str] = "vayuos_client_invite"
 _ALLOWED_CLIENT_EXACT_PATHS: Final[frozenset[str]] = frozenset(
     {
         "/portal",
+        "/portal/plan",
+        "/portal/apps",
+        "/portal/apps/connect",
         "/org/profiles",
         "/approvals/request",
         "/approvals/decide",
@@ -137,6 +140,7 @@ def install_invite_middleware(app: FastAPI, *, signing_secret: str) -> None:
         invite_query = request.query_params.get("invite")
         invite_cookie = request.cookies.get(INVITE_COOKIE_NAME)
         require_invite = os.environ.get("VAYUOS_REQUIRE_INVITE", "").strip() == "1"
+        client_only = os.environ.get("VAYUOS_CLIENT_ONLY", "").strip() == "1"
 
         active_claims: InviteClaims | None = None
         new_cookie_token: str | None = None
@@ -160,6 +164,15 @@ def install_invite_middleware(app: FastAPI, *, signing_secret: str) -> None:
             return JSONResponse(
                 status_code=403,
                 content={"detail": "Private invite token required."},
+            )
+
+        if client_only and request.url.path == "/":
+            return Response(status_code=307, headers={"Location": "/portal"})
+
+        if client_only and not _is_client_allowed_path(request.url.path):
+            return JSONResponse(
+                status_code=403,
+                content={"detail": "Not available on the customer portal."},
             )
 
         if active_claims is not None:

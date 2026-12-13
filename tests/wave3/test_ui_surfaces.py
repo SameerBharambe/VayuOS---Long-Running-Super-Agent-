@@ -121,16 +121,29 @@ def test_static_css_and_js_assets_return_200(asset_route: str) -> None:
 
 
 def test_surface_contracts_wired_to_gateway_and_observability() -> None:
-    """Verify portal and console reference the required HITL, OPE, Langfuse, and Wiki hooks."""
+    """Verify portal is jargon/backend-isolated while console links OPE, Langfuse, and Wiki."""
     portal_html = (UI_ROOT / "customer_portal" / "index.html").read_text(encoding="utf-8")
     portal_js = (UI_ROOT / "customer_portal" / "portal.js").read_text(encoding="utf-8")
     console_html = (UI_ROOT / "operator_console" / "index.html").read_text(encoding="utf-8")
     console_js = (UI_ROOT / "operator_console" / "console.js").read_text(encoding="utf-8")
 
-    assert "TOCTOU" not in portal_html
-    assert "ASD-STE100" not in portal_html
-    assert "acme-finance" in portal_html
-    assert "nova-engineering" in portal_html
+    # Strict customer-facing boundary: zero internal protocols, models, or admin/workspace links.
+    for forbidden_portal_term in (
+        "TOCTOU",
+        "ASD-STE100",
+        "CaMeL",
+        "LiteLLM",
+        "/workspace",
+        "/admin",
+        "Builder Workspace",
+        "Operations Console",
+        "acme-finance",
+        "nova-engineering",
+    ):
+        assert forbidden_portal_term not in portal_html
+
+    assert "/portal/plan" in portal_js
+    assert "/portal/apps" in portal_js
     assert "/approvals/request" in portal_js
     assert "/approvals/decide" in portal_js
 
@@ -142,6 +155,58 @@ def test_surface_contracts_wired_to_gateway_and_observability() -> None:
     assert "wiki/index.md" in console_html
     assert "hot.md" in console_html
     assert "concepts/" in console_html
+
+
+def test_open_ended_portal_planner_and_app_connection() -> None:
+    """Verify `/portal/plan` clarifies vague input and plans both solo projects and app tasks."""
+    client = _client()
+
+    # Ambiguous short prompt triggers friendly clarification without backend jargon.
+    vague_res = client.post("/portal/plan", json={"goal": "Help"})
+    assert vague_res.status_code == 200
+    vague_data = vague_res.json()
+    assert vague_data["status"] == "needs_clarification"
+    assert len(vague_data["clarifying_questions"]) >= 2
+    assert "TOCTOU" not in str(vague_data)
+    assert "CaMeL" not in str(vague_data)
+
+    # Clarified or solo project build prompt resolves cleanly to Project Sandbox.
+    project_res = client.post(
+        "/portal/plan",
+        json={"goal": "Build a personal portfolio website and preview it before publishing"},
+    )
+    assert project_res.status_code == 200
+    project_data = project_res.json()
+    assert project_data["status"] == "ready"
+    assert project_data["card"]["app_label"] == "Project Sandbox"
+    assert project_data["card"]["missing_apps"] == []
+
+    # Multi-app task reports missing apps cleanly, then clears once user connects them in `/portal`.
+    apps_res = client.post(
+        "/portal/plan",
+        json={"goal": "Check unpaid bills in QuickBooks and draft replies in Gmail"},
+    )
+    assert apps_res.status_code == 200
+    apps_data = apps_res.json()
+    assert apps_data["status"] == "ready"
+    missing_ids = {item["id"] for item in apps_data["card"]["missing_apps"]}
+    assert "quickbooks" in missing_ids
+    assert "gmail" in missing_ids
+
+    connect_res = client.post(
+        "/portal/apps/connect",
+        json={"app_id": "quickbooks", "connected": True},
+    )
+    assert connect_res.status_code == 200
+    assert connect_res.json()["connected_count"] >= 1
+
+    recheck_res = client.post(
+        "/portal/plan",
+        json={"goal": "Check unpaid bills in QuickBooks and draft replies in Gmail"},
+    )
+    recheck_missing = {item["id"] for item in recheck_res.json()["card"]["missing_apps"]}
+    assert "quickbooks" not in recheck_missing
+    assert "gmail" in recheck_missing
 
 
 @pytest.mark.parametrize("source_file", ALL_UI_SOURCE_FILES)
