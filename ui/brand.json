@@ -1,0 +1,14 @@
+{
+  "name": "Vouchhelm",
+  "subtitle": "Verifiable Agent OS",
+  "version": "v7",
+  "tagline": "Quietly bounded autonomy, vouched before execution.",
+  "shortcuts": {
+    "new_tab": "Ctrl+T",
+    "command_palette": "Ctrl+K",
+    "toggle_sidebar": "Ctrl+B",
+    "switch_portal": "Ctrl+1",
+    "switch_console": "Ctrl+2",
+    "switch_architecture": "Ctrl+3"
+  }
+}

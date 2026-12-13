@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Vouchhelm — Unified Workspace (Verifiable Agent OS v7)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/ui/workspace/workspace.css">
+</head>
+<body>
+  <div class="ws-shell" id="ws-shell">
+    <aside class="ws-rail" id="ws-rail" aria-label="Workspace activity rail">
+      <div class="rail-brand">
+        <a href="/" class="brand-link">
+          <span class="brand-dot" aria-hidden="true"></span>
+          <span>Vouchhelm</span>
+        </a>
+        <span class="version-pill">v7</span>
+      </div>
+
+      <div class="rail-section">
+        <p class="rail-heading">WORKSPACE SURFACES</p>
+        <button type="button" class="rail-item is-active" data-view="portal" title="Ctrl+1">
+          <span>Customer Portal</span>
+          <kbd>Ctrl+1</kbd>
+        </button>
+        <button type="button" class="rail-item" data-view="console" title="Ctrl+2">
+          <span>Operator Console</span>
+          <kbd>Ctrl+2</kbd>
+        </button>
+        <button type="button" class="rail-item" data-view="landing" title="Ctrl+3">
+          <span>Architecture</span>
+          <kbd>Ctrl+3</kbd>
+        </button>
+      </div>
+
+      <div class="rail-section">
+        <div class="rail-row-head">
+          <p class="rail-heading">COWORKER TABS</p>
+          <button type="button" id="rail-new-tab" class="rail-add-btn" title="New Tab (Ctrl+T)">+ New</button>
+        </div>
+        <ul id="rail-tab-list" class="rail-tab-list"></ul>
+      </div>
+
+      <div class="rail-footer">
+        <div class="invariant-chip">IFC: <span>trusted_internal</span></div>
+        <div class="invariant-chip">GATE: <span>&gt;= 0.92 / 50 runs</span></div>
+        <button type="button" id="btn-open-palette" class="palette-trigger">
+          <span>Command Palette</span>
+          <kbd>Ctrl+K</kbd>
+        </button>
+      </div>
+    </aside>
+
+    <div class="ws-main">
+      <header class="ws-topbar">
+        <div class="topbar-left">
+          <button type="button" id="btn-toggle-rail" class="icon-btn" title="Toggle Activity Rail (Ctrl+B)" aria-label="Toggle Activity Rail">
+            &#9776;
+          </button>
+          <div id="tab-strip" class="tab-strip" role="tablist" aria-label="Agent workspace tabs"></div>
+          <button type="button" id="btn-new-tab" class="new-tab-btn" title="New Coworker Tab (Ctrl+T / Alt+T)">
+            + <span class="shortcut-hint">Ctrl+T</span>
+          </button>
+        </div>
+        <div class="topbar-right">
+          <span class="mono-status" id="active-surface-badge">SURFACE: PORTAL</span>
+          <button type="button" id="btn-topbar-palette" class="cmd-btn">Commands <kbd>Ctrl+K</kbd></button>
+        </div>
+      </header>
+
+      <section class="ws-content-wrap">
+        <div class="ws-surface-pane" id="ws-surface-pane">
+          <div class="tab-context-bar" id="tab-context-bar">
+            <div>
+              <span class="context-label">ACTIVE TASK TAB:</span>
+              <strong id="active-tab-title">Q4 Vendor Reconciliation</strong>
+            </div>
+            <div class="context-pills">
+              <span class="mono-pill" id="active-tab-scopes">scopes: read:ledger, write:drafts</span>
+              <span class="mono-pill" id="active-tab-status">status: ready</span>
+            </div>
+          </div>
+          <iframe
+            id="surface-frame"
+            class="surface-frame"
+            src="/portal"
+            title="Vouchhelm Active Workspace Surface"
+          ></iframe>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <div class="cmd-backdrop" id="cmd-backdrop" hidden>
+    <div class="cmd-dialog" role="dialog" aria-modal="true" aria-labelledby="cmd-title">
+      <div class="cmd-input-row">
+        <span class="cmd-prefix">&gt;</span>
+        <label class="sr-only" for="cmd-input" id="cmd-title">Vouchhelm Workspace Command Palette</label>
+        <input id="cmd-input" class="cmd-input" type="text" placeholder="Type a command or surface (Ctrl+T new tab, portal, admin, wiki)..." autocomplete="off">
+        <kbd>Esc</kbd>
+      </div>
+      <ul id="cmd-list" class="cmd-list" role="listbox"></ul>
+    </div>
+  </div>
+
+  <script src="/ui/workspace/workspace.js" defer></script>
+</body>
+</html>

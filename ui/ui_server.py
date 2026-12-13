@@ -13,7 +13,7 @@ UI_ROOT_DIR: Final[Path] = Path(__file__).resolve().parent
 DEFAULT_WIKI_DIR: Final[Path] = UI_ROOT_DIR.parent / "wiki"
 
 _ALLOWED_SURFACES: Final[frozenset[str]] = frozenset(
-    {"landing", "customer_portal", "operator_console"}
+    {"landing", "customer_portal", "operator_console", "workspace"}
 )
 
 _MEDIA_TYPES: Final[dict[str, str]] = {
@@ -101,6 +101,15 @@ def create_ui_router(
     @router.get("/admin", response_class=HTMLResponse)
     async def serve_operator_console() -> HTMLResponse:
         return _read_html_page(resolved_ui_dir / "operator_console")
+
+    @router.get("/workspace", response_class=HTMLResponse)
+    async def serve_unified_workspace() -> HTMLResponse:
+        return _read_html_page(resolved_ui_dir / "workspace")
+
+    @router.get("/ui/brand.json")
+    async def serve_brand_config() -> FileResponse:
+        brand_file = _resolve_safe_file(resolved_ui_dir, "brand.json")
+        return FileResponse(path=brand_file, media_type="application/json; charset=utf-8")
 
     @router.get("/ui/{surface}/{asset_path:path}")
     async def serve_surface_asset(surface: str, asset_path: str) -> FileResponse:

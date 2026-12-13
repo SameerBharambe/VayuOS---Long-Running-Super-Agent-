@@ -18,6 +18,7 @@ SURFACE_HTML_PATHS: list[tuple[str, str]] = [
     ("/", "Verifiable Agent OS"),
     ("/portal", "1-Tap Approval Cards"),
     ("/admin", "5-Card Research Swipe Deck"),
+    ("/workspace", "Vouchhelm"),
 ]
 
 STATIC_ASSET_PATHS: list[str] = [
@@ -27,24 +28,30 @@ STATIC_ASSET_PATHS: list[str] = [
     "/ui/customer_portal/portal.js",
     "/ui/operator_console/console.css",
     "/ui/operator_console/console.js",
+    "/ui/workspace/workspace.css",
+    "/ui/workspace/workspace.js",
+    "/ui/brand.json",
 ]
 
 CSS_ASSET_FILES: list[Path] = [
     UI_ROOT / "landing" / "styles.css",
     UI_ROOT / "customer_portal" / "portal.css",
     UI_ROOT / "operator_console" / "console.css",
+    UI_ROOT / "workspace" / "workspace.css",
 ]
 
 JS_ASSET_FILES: list[Path] = [
     UI_ROOT / "landing" / "landing.js",
     UI_ROOT / "customer_portal" / "portal.js",
     UI_ROOT / "operator_console" / "console.js",
+    UI_ROOT / "workspace" / "workspace.js",
 ]
 
 ALL_UI_SOURCE_FILES: list[Path] = [
     UI_ROOT / "landing" / "index.html",
     UI_ROOT / "customer_portal" / "index.html",
     UI_ROOT / "operator_console" / "index.html",
+    UI_ROOT / "workspace" / "index.html",
     *CSS_ASSET_FILES,
     *JS_ASSET_FILES,
 ]
@@ -196,6 +203,15 @@ def test_ui_mounts_cleanly_alongside_hitl_server() -> None:
     assert client.get("/").status_code == 200
     assert client.get("/portal").status_code == 200
     assert client.get("/admin").status_code == 200
+    assert client.get("/workspace").status_code == 200
+    brand = client.get("/ui/brand.json")
+    assert brand.status_code == 200
+    assert brand.json()["name"] == "Vouchhelm"
+
+    ws_js = (UI_ROOT / "workspace" / "workspace.js").read_text(encoding="utf-8")
+    assert 'key === "t"' in ws_js
+    assert 'key === "k"' in ws_js
+    assert 'key === "b"' in ws_js
 
     req_res = client.post(
         "/approvals/request",
