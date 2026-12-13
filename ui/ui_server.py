@@ -225,7 +225,7 @@ class SideQuestionResponse(BaseModel):
 
 
 class PortalAppItem(BaseModel):
-    """Customer-facing app integration descriptor without internal protocol details."""
+    """Customer-facing zero-cost tool descriptor without internal protocol details."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -234,6 +234,8 @@ class PortalAppItem(BaseModel):
     category: str
     permission_label: str
     connected: bool
+    cost_tier: str = "free"
+    auto_builtin: bool = False
 
 
 class PortalAppConnectRequest(BaseModel):
@@ -282,6 +284,8 @@ class PortalPlanCard(BaseModel):
     steps: list[str]
     why_summary: str
     undo_note: str
+    selected_tools: list[str] = Field(default_factory=list)
+    cost_note: str = "$0 · Free open tools auto-selected"
     missing_apps: list[PortalAppItem] = Field(default_factory=list)
 
 
@@ -298,80 +302,123 @@ class PortalPlanResponse(BaseModel):
 
 _PORTAL_CUSTOMER_APPS: Final[list[dict[str, Any]]] = [
     {
+        "id": "project-files",
+        "name": "Project Files & Sandbox",
+        "category": "Built-in Free ($0)",
+        "permission_label": "Draft & test code locally ($0)",
+        "auto_builtin": True,
+        "keywords": ("website", "web app", "portfolio", "tracker", "script", "python", "api", "app", "build", "develop", "create", "project"),
+    },
+    {
+        "id": "local-data",
+        "name": "Local Data & CSV Engine",
+        "category": "Built-in Free ($0)",
+        "permission_label": "Analyze CSV/JSON locally ($0)",
+        "auto_builtin": True,
+        "keywords": ("csv", "dataset", "spreadsheet", "data", "table", "chart", "analyze"),
+    },
+    {
+        "id": "web-docs",
+        "name": "Public Web & Docs Reader",
+        "category": "Built-in Free ($0)",
+        "permission_label": "Read public docs free ($0)",
+        "auto_builtin": True,
+        "keywords": ("research", "documentation", "article", "summarize link"),
+    },
+    {
+        "id": "browser-preview",
+        "name": "Local Browser Preview",
+        "category": "Built-in Free ($0)",
+        "permission_label": "Verify UI layout locally ($0)",
+        "auto_builtin": True,
+        "keywords": ("preview", "ui", "layout"),
+    },
+    {
         "id": "gmail",
         "name": "Gmail",
-        "category": "Communication",
+        "category": "Your Free Account ($0)",
         "permission_label": "Read & draft only",
+        "auto_builtin": False,
         "keywords": ("email", "emails", "gmail", "inbox", "mail", "reply", "replies", "thread", "follow-up"),
     },
     {
         "id": "google-drive",
         "name": "Google Drive & Docs",
-        "category": "Documents",
+        "category": "Your Free Account ($0)",
         "permission_label": "Read & organize drafts",
+        "auto_builtin": False,
         "keywords": ("google drive", "google doc", "google docs", "google sheet", "drive"),
     },
     {
         "id": "slack",
         "name": "Slack",
-        "category": "Communication",
+        "category": "Your Free Account ($0)",
         "permission_label": "Read & draft only",
+        "auto_builtin": False,
         "keywords": ("slack", "slack channel", "team chat"),
     },
     {
         "id": "calendar",
         "name": "Google Calendar",
-        "category": "Schedule",
+        "category": "Your Free Account ($0)",
         "permission_label": "Read & propose times",
+        "auto_builtin": False,
         "keywords": ("calendar", "google calendar", "meeting", "meetings", "appointment", "reschedule"),
     },
     {
         "id": "quickbooks",
         "name": "QuickBooks",
-        "category": "Finance",
+        "category": "Your Account ($0 MCP)",
         "permission_label": "Read & prepare drafts",
+        "auto_builtin": False,
         "keywords": ("quickbooks", "invoice", "invoices", "vendor bill", "bills", "accounting"),
     },
     {
         "id": "stripe",
         "name": "Stripe",
-        "category": "Finance",
+        "category": "Your Account ($0 MCP)",
         "permission_label": "Drafts only (no transfers)",
+        "auto_builtin": False,
         "keywords": ("stripe", "payout", "refund", "payment batch"),
     },
     {
         "id": "monday",
         "name": "Monday.com",
-        "category": "Work Management",
+        "category": "Your Account ($0 MCP)",
         "permission_label": "Draft board updates",
+        "auto_builtin": False,
         "keywords": ("monday", "monday.com", "project board", "timeline"),
     },
     {
         "id": "github",
         "name": "GitHub",
-        "category": "Product & Code",
+        "category": "Your Free Account ($0)",
         "permission_label": "Draft updates only",
+        "auto_builtin": False,
         "keywords": ("github", "pull request", "repository"),
     },
     {
         "id": "netlify",
         "name": "Netlify",
-        "category": "Product & Code",
+        "category": "Your Free Account ($0)",
         "permission_label": "Staging previews only",
+        "auto_builtin": False,
         "keywords": ("netlify", "netlify deploy", "live deploy"),
     },
     {
         "id": "linear",
         "name": "Linear",
-        "category": "Product & Code",
+        "category": "Your Free Account ($0)",
         "permission_label": "Draft issue updates",
+        "auto_builtin": False,
         "keywords": ("linear", "linear issue", "linear sprint"),
     },
     {
         "id": "figma",
         "name": "Figma",
-        "category": "Design",
+        "category": "Your Free Account ($0)",
         "permission_label": "View & inspect",
+        "auto_builtin": False,
         "keywords": ("figma", "figma file", "wireframe"),
     },
 ]
@@ -981,7 +1028,9 @@ def create_ui_router(
             "name": str(item["name"]),
             "category": str(item["category"]),
             "permission_label": str(item["permission_label"]),
-            "connected": False,
+            "connected": bool(item.get("auto_builtin", False)),
+            "cost_tier": "free",
+            "auto_builtin": bool(item.get("auto_builtin", False)),
         }
         for item in _PORTAL_CUSTOMER_APPS
     }
@@ -1077,20 +1126,27 @@ def create_ui_router(
             )
 
         matched_apps: list[dict[str, Any]] = []
+        builtin_hits: list[dict[str, Any]] = []
+        external_hits: list[dict[str, Any]] = []
         selected_set = set(payload.selected_app_ids)
         for app_def in _PORTAL_CUSTOMER_APPS:
             app_id = str(app_def["id"])
             keywords = app_def["keywords"]
             keyword_hit = any(re.search(rf"\b{re.escape(str(kw))}\b", lower_goal) for kw in keywords)
-            if keyword_hit or app_id in selected_set:
+            if keyword_hit or (app_id in selected_set and not app_def.get("auto_builtin")):
                 matched_apps.append(app_def)
+                if app_def.get("auto_builtin"):
+                    builtin_hits.append(app_def)
+                else:
+                    external_hits.append(app_def)
 
-        if matched_apps:
-            app_label = " + ".join(str(a["name"]) for a in matched_apps[:3])
-            primary_name = str(matched_apps[0]["name"])
-            primary_slug = str(matched_apps[0]["id"]).replace("-", "_")
-            tool_names = [f"{str(a['id']).replace('-', '_')}.prepare_draft" for a in matched_apps[:3]]
-        elif any(
+        if external_hits:
+            chosen_tools = [str(a["name"]) for a in external_hits[:3]]
+            app_label = " + ".join(chosen_tools)
+            primary_name = str(external_hits[0]["name"])
+            primary_slug = str(external_hits[0]["id"]).replace("-", "_")
+            tool_names = [f"{str(a['id']).replace('-', '_')}.prepare_draft" for a in external_hits[:3]]
+        elif builtin_hits or any(
             kw in lower_goal
             for kw in (
                 "build",
@@ -1110,11 +1166,13 @@ def create_ui_router(
                 "dataset",
             )
         ):
+            chosen_tools = [str(a["name"]) for a in builtin_hits[:3]] or ["Project Files & Sandbox", "Local Browser Preview"]
             app_label = "Project Sandbox"
             primary_name = "your local project workspace"
             primary_slug = "project"
             tool_names = ["workspace.stage_project_files", "workspace.run_preview_checks"]
         else:
+            chosen_tools = ["Workspace Draft"]
             app_label = "Workspace Draft"
             primary_name = "your draft workspace"
             primary_slug = "workspace"
@@ -1135,7 +1193,7 @@ def create_ui_router(
         )
         missing_items = [
             PortalAppItem(**portal_apps_state[str(a["id"])])
-            for a in matched_apps
+            for a in external_hits
             if not portal_apps_state[str(a["id"])]["connected"]
         ]
 
@@ -1148,23 +1206,18 @@ def create_ui_router(
         )
 
         steps = [
-            f"Read only the items relevant to: \"{short_title}\".",
-            (
-                f"Uses {app_label} with draft-only permissions."
-                if matched_apps
-                else "Prepares the draft inside your workspace without touching external accounts."
-            ),
-            "Checks for duplicates or missing details before saving a preview.",
-            "Stops for your one-tap approval before sending emails, payments, or updates.",
-            "Supports instant undo or cancellation right from your activity log.",
+            f"Auto-selects $0 free tools: {', '.join(chosen_tools)}.",
+            f"Reads only what relates to: \"{short_title}\".",
+            "Prepares a reversible draft without paying third-party tool fees.",
+            "Waits for your approval before applying or sending any changes.",
         ]
         confidence_pct = 94 if not missing_items else 88
         why_summary = (
-            f"VayuOS built a {len(compiled.agent_manifest['tools'])}-step preview from your goal. "
+            f"VayuOS automatically picked {len(compiled.agent_manifest['tools'])} free-tier step(s) for you. "
             + (
-                f"Connect {', '.join(m.name for m in missing_items)} below when you want VayuOS to run against live data."
+                f"Allow {', '.join(m.name for m in missing_items)} below only if you want live account sync."
                 if missing_items
-                else "All external changes stay paused in draft mode until you approve."
+                else "Runs completely free on built-in sandbox tools until you approve."
             )
         )
 
@@ -1175,12 +1228,14 @@ def create_ui_router(
             tool_name=f"{primary_slug}.prepare_plan",
             app_label=app_label,
             title=short_title,
-            confidence_label=f"{confidence_pct}% clear match for your request",
+            confidence_label=f"{confidence_pct}% match · $0 free tools selected",
             before_text=before_text,
             after_text=after_text,
             steps=steps,
             why_summary=why_summary,
-            undo_note="Cancel draft or undo anytime with one click",
+            undo_note="Cancel or undo anytime with one click",
+            selected_tools=chosen_tools,
+            cost_note="$0 · Free open tools auto-selected",
             missing_apps=missing_items,
         )
         return PortalPlanResponse(

@@ -14,30 +14,26 @@
     <div class="portal-shell header-row">
       <div class="header-left">
         <span class="workspace-brand">VayuOS</span>
-        <span class="session-chip" id="portal-session-badge">Assistant</span>
+        <span class="session-chip" id="portal-session-badge">Free Auto-Tools ($0)</span>
       </div>
       <div class="header-actions">
-        <button type="button" id="btn-toggle-guide" class="header-btn" aria-expanded="true">
-          How to use
+        <button type="button" id="btn-toggle-guide" class="header-btn" aria-expanded="false">
+          How it works
         </button>
         <button type="button" id="btn-open-apps" class="header-btn header-btn-primary">
-          Connect apps (<span id="connected-apps-count">0</span>)
+          Tools (<span id="connected-apps-count">4</span> free)
         </button>
       </div>
     </div>
   </header>
 
   <main class="portal-shell portal-main">
-    <section class="goal-panel" aria-labelledby="goal-heading">
-      <div class="panel-header">
-        <div>
-          <p class="eyebrow">TELL US WHAT YOU NEED DONE</p>
-          <h1 id="goal-heading" class="portal-title">What would you like help with today?</h1>
-          <p class="portal-subtitle">
-            Type any task in your own words. VayuOS prepares a clear plan, asks if anything is ambiguous, and waits for your approval before changing anything.
-          </p>
-        </div>
-        <span class="ste-badge" id="trust-pill">Drafts first · Always undoable</span>
+    <section class="goal-panel goal-panel-clean" aria-labelledby="goal-heading">
+      <div class="panel-header-clean">
+        <h1 id="goal-heading" class="portal-title">What would you like to do?</h1>
+        <p class="portal-subtitle">
+          Write any project or task in plain words. VayuOS selects free open tools automatically and waits for your approval before making changes.
+        </p>
       </div>
 
       <form id="goal-form" class="goal-form">
@@ -47,49 +43,46 @@
           class="goal-input"
           type="text"
           maxlength="500"
-          placeholder="Ask anything — e.g. summarize unread client emails, check weekly bills, or organize meeting notes..."
+          placeholder="Ask anything — build an app, analyze a CSV, summarize notes, or draft replies..."
           autocomplete="off"
           required
         >
         <button type="submit" id="btn-create-plan" class="btn-stage">Create Plan</button>
       </form>
 
-      <div class="starter-row" aria-label="Example prompts you can try">
-        <span class="starter-label">Try asking:</span>
-        <button type="button" class="starter-chip" data-prompt="Build a personal portfolio and expense tracker web app with a local preview before publishing.">
+      <div class="starter-row" aria-label="Example prompts">
+        <span class="starter-label">Try:</span>
+        <button type="button" class="starter-chip" data-prompt="Build a personal expense tracker website with a preview before publishing.">
           Build a web project
         </button>
-        <button type="button" class="starter-chip" data-prompt="Organize my project notes in Google Drive into a clean summary and step-by-step checklist.">
-          Organize notes &amp; docs
+        <button type="button" class="starter-chip" data-prompt="Analyze my sales dataset CSV and create a clear summary table.">
+          Analyze CSV data
         </button>
         <button type="button" class="starter-chip" data-prompt="Summarize unread emails in Gmail and prepare calm draft replies without sending yet.">
           Draft email replies
         </button>
-        <button type="button" class="starter-chip" data-prompt="Help">
-          See smart clarification
-        </button>
       </div>
 
-      <div id="how-to-guide" class="guide-strip" aria-label="How VayuOS works">
+      <div id="how-to-guide" class="guide-strip" hidden aria-label="How VayuOS works">
         <div class="guide-step">
           <span class="guide-num">1</span>
           <div>
-            <strong>Describe any project or task</strong>
-            <p>Write in plain language — build an app, analyze files, or automate chores.</p>
+            <strong>Describe anything</strong>
+            <p>Ask in plain English — no menus or templates needed.</p>
           </div>
         </div>
         <div class="guide-step">
           <span class="guide-num">2</span>
           <div>
-            <strong>Clarify &amp; connect optionally</strong>
-            <p>Answer quick questions if ambiguous and connect apps only if your task needs them.</p>
+            <strong>Auto-picked free tools ($0)</strong>
+            <p>VayuOS chooses built-in open tools on its own without paid MCP fees.</p>
           </div>
         </div>
         <div class="guide-step">
           <span class="guide-num">3</span>
           <div>
-            <strong>Preview before approval</strong>
-            <p>Review exact Before &amp; After changes, approve once, or undo anytime.</p>
+            <strong>Approve with Undo</strong>
+            <p>See exact Before &amp; After changes first, approve once, or undo anytime.</p>
           </div>
         </div>
       </div>
@@ -110,16 +103,10 @@
             class="goal-input"
             type="text"
             maxlength="360"
-            placeholder="Or type a short answer in your own words..."
+            placeholder="Or type a short detail in your own words..."
           >
           <button type="submit" class="btn-stage">Finish Plan</button>
         </form>
-      </div>
-
-      <div class="scope-bar" aria-label="Your connected apps">
-        <span class="scope-label">Active apps:</span>
-        <div id="connected-apps-list" class="connected-apps-list"></div>
-        <button type="button" id="btn-inline-apps" class="scope-summary">Choose apps &rarr;</button>
       </div>
     </section>
 
@@ -127,7 +114,6 @@
       <section class="approvals-column" aria-labelledby="approvals-heading">
         <div class="section-head">
           <div>
-            <p class="eyebrow">CLEAR PREVIEW BEFORE ACTION</p>
             <h2 id="approvals-heading" class="section-title">Waiting for your decision</h2>
           </div>
           <span class="queue-count" id="pending-count">0 waiting</span>
@@ -139,7 +125,6 @@
       <aside class="outcomes-column" aria-labelledby="outcomes-heading">
         <div class="section-head">
           <div>
-            <p class="eyebrow">RECENT ACTIVITY</p>
             <h2 id="outcomes-heading" class="section-title">Completed &amp; Undoable</h2>
           </div>
           <span class="mono-meta" id="outcome-count">0 completed</span>
@@ -155,13 +140,13 @@
     <div class="apps-modal-card">
       <div class="apps-modal-head">
         <div>
-          <p class="eyebrow">YOUR CONNECTED TOOLS</p>
-          <h2 id="apps-modal-title" class="section-title">Connect only what you want VayuOS to use</h2>
+          <p class="eyebrow">AUTO-SELECTED FREE TOOLKIT ($0)</p>
+          <h2 id="apps-modal-title" class="section-title">Built-in tools &amp; your optional accounts</h2>
         </div>
         <button type="button" id="btn-close-apps" class="header-btn">Done</button>
       </div>
       <p class="modal-note">
-        You can change permissions or disconnect any app anytime. External actions always pause as a draft for your approval first.
+        VayuOS automatically picks $0 open-source tools for your task so you pay zero MCP fees. Optional personal accounts only sync when you allow them.
       </p>
       <div id="apps-modal-list" class="apps-modal-list"></div>
     </div>

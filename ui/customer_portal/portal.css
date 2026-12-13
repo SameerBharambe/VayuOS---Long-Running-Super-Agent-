@@ -141,6 +141,24 @@ body.is-embedded .portal-header {
   font-size: 0.94rem;
 }
 
+.goal-panel-clean {
+  max-width: 920px;
+  margin: 0 auto 28px;
+}
+
+.panel-header-clean {
+  margin-bottom: 16px;
+}
+
+.cost-pill {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  color: var(--color-teal);
+  background: rgba(14, 116, 144, 0.08);
+  padding: 2px 7px;
+  border-radius: 4px;
+}
+
 .goal-panel {
   background-color: var(--surface-panel);
   border: 1px solid var(--hairline);

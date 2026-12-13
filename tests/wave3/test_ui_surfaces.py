@@ -170,7 +170,7 @@ def test_open_ended_portal_planner_and_app_connection() -> None:
     assert "TOCTOU" not in str(vague_data)
     assert "CaMeL" not in str(vague_data)
 
-    # Clarified or solo project build prompt resolves cleanly to Project Sandbox.
+    # Clarified or solo project build prompt resolves cleanly to Project Sandbox at $0 cost.
     project_res = client.post(
         "/portal/plan",
         json={"goal": "Build a personal portfolio website and preview it before publishing"},
@@ -179,7 +179,16 @@ def test_open_ended_portal_planner_and_app_connection() -> None:
     project_data = project_res.json()
     assert project_data["status"] == "ready"
     assert project_data["card"]["app_label"] == "Project Sandbox"
+    assert "$0" in project_data["card"]["cost_note"]
+    assert len(project_data["card"]["selected_tools"]) >= 1
     assert project_data["card"]["missing_apps"] == []
+
+    # Built-in toolkit starts automatically connected with strictly free-tier MCPs.
+    tools_res = client.get("/portal/apps")
+    assert tools_res.status_code == 200
+    tools_data = tools_res.json()
+    assert tools_data["connected_count"] >= 4
+    assert all(item["cost_tier"] == "free" for item in tools_data["apps"])
 
     # Multi-app task reports missing apps cleanly, then clears once user connects them in `/portal`.
     apps_res = client.post(

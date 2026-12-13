@@ -52,24 +52,6 @@
     }
     if (!connectedAppsListEl) return;
     connectedAppsListEl.innerHTML = "";
-    if (connected.length === 0) {
-      const hint = document.createElement("span");
-      hint.className = "scope-none";
-      hint.textContent = "None connected yet — runs safely in draft mode until you connect an app.";
-      connectedAppsListEl.appendChild(hint);
-      return;
-    }
-    for (const app of connected) {
-      const chip = document.createElement("span");
-      chip.className = "app-chip";
-      const strong = document.createElement("strong");
-      strong.textContent = app.name;
-      const perm = document.createElement("span");
-      perm.className = "app-perm";
-      perm.textContent = app.permission_label;
-      chip.append(strong, perm);
-      connectedAppsListEl.appendChild(chip);
-    }
   }
 
   function renderAppsModal() {
@@ -89,11 +71,17 @@
 
       const toggleBtn = document.createElement("button");
       toggleBtn.type = "button";
-      toggleBtn.className = app.connected ? "header-btn" : "header-btn header-btn-primary";
-      toggleBtn.textContent = app.connected ? "Disconnect" : "Connect";
-      toggleBtn.addEventListener("click", () => {
-        void toggleAppConnection(app.id, !app.connected);
-      });
+      if (app.auto_builtin) {
+        toggleBtn.className = "header-btn";
+        toggleBtn.textContent = "Auto-ready ($0)";
+        toggleBtn.disabled = true;
+      } else {
+        toggleBtn.className = app.connected ? "header-btn" : "header-btn header-btn-primary";
+        toggleBtn.textContent = app.connected ? "Disconnect" : "Allow ($0)";
+        toggleBtn.addEventListener("click", () => {
+          void toggleAppConnection(app.id, !app.connected);
+        });
+      }
 
       row.append(info, toggleBtn);
       appsModalList.appendChild(row);
@@ -387,6 +375,15 @@
       appTag.className = "tool-tag";
       appTag.textContent = card.app_label;
 
+      const rightTags = document.createElement("div");
+      rightTags.style.display = "flex";
+      rightTags.style.gap = "6px";
+      rightTags.style.alignItems = "center";
+
+      const costTag = document.createElement("span");
+      costTag.className = "cost-pill";
+      costTag.textContent = "$0 free tools";
+
       const statusEl = document.createElement("span");
       statusEl.className = "risk-tag";
       if (card.status === "approved") {
@@ -398,7 +395,8 @@
       } else {
         statusEl.textContent = "READY FOR REVIEW";
       }
-      top.append(appTag, statusEl);
+      rightTags.append(costTag, statusEl);
+      top.append(appTag, rightTags);
 
       const heading = document.createElement("h3");
       heading.className = "decision-title";
