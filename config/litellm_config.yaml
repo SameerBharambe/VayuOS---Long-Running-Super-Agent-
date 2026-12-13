@@ -1,0 +1,169 @@
+model_list:
+  - model_name: router-fast
+    litellm_params:
+      model: groq/qwen-qwq-32b
+      api_key: os.environ/GROQ_API_KEY
+      timeout: 15
+    model_info:
+      tier: tier1a
+      supports_logprobs: true
+
+  - model_name: router-fast
+    litellm_params:
+      model: cerebras/qwen-3-32b
+      api_key: os.environ/CEREBRAS_API_KEY
+      timeout: 15
+    model_info:
+      tier: tier1a
+      supports_logprobs: true
+
+  - model_name: router-fast
+    litellm_params:
+      model: openrouter/minimax/minimax-m2.5:nitro
+      api_key: os.environ/OPENROUTER_API_KEY
+      timeout: 20
+    model_info:
+      tier: tier1a
+      supports_logprobs: false
+
+  - model_name: router-fast
+    litellm_params:
+      model: nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b
+      api_key: os.environ/NVIDIA_NIM_API_KEY
+      timeout: 25
+    model_info:
+      tier: tier1a
+      supports_logprobs: true
+
+  - model_name: multimodal-vision
+    litellm_params:
+      model: gemini/gemini-2.5-flash
+      api_key: os.environ/GEMINI_API_KEY
+      timeout: 30
+    model_info:
+      tier: tier1b
+      supports_vision: true
+
+  - model_name: swe-long-horizon
+    litellm_params:
+      model: bedrock/amazon.ergo-v1:0
+      aws_access_key_id: os.environ/AWS_ACCESS_KEY_ID
+      aws_secret_access_key: os.environ/AWS_SECRET_ACCESS_KEY
+      aws_region_name: os.environ/AWS_REGION
+      timeout: 90
+    model_info:
+      tier: tier1b
+      max_context_tokens: 200000
+
+  - model_name: swe-long-horizon
+    litellm_params:
+      model: openrouter/qwen/qwen3-coder:free
+      api_key: os.environ/OPENROUTER_API_KEY
+      timeout: 60
+    model_info:
+      tier: tier1b
+      max_context_tokens: 131072
+
+  - model_name: frontier-reasoner
+    litellm_params:
+      model: openrouter/deepseek/deepseek-v4
+      api_key: os.environ/OPENROUTER_API_KEY
+      timeout: 90
+    model_info:
+      tier: tier2
+      supports_reasoning: true
+
+  - model_name: judge-cross-family
+    litellm_params:
+      model: gemini/gemini-2.5-pro
+      api_key: os.environ/GEMINI_API_KEY
+      timeout: 60
+    model_info:
+      tier: tier2
+      role: shadow_judge
+
+  - model_name: judge-cross-family
+    litellm_params:
+      model: anthropic/claude-sonnet-4-6
+      api_key: os.environ/ANTHROPIC_API_KEY
+      timeout: 60
+    model_info:
+      tier: tier2
+      role: shadow_judge
+
+  - model_name: self-hosted-sglang
+    litellm_params:
+      model: openai/qwen3-32b-sglang
+      api_base: os.environ/SGLANG_API_BASE
+      api_key: os.environ/SGLANG_API_KEY
+      timeout: 45
+    model_info:
+      tier: tier1b
+      self_hosted: true
+
+  - model_name: edge-offline
+    litellm_params:
+      model: ollama/qwen3:4b
+      api_base: os.environ/OLLAMA_API_BASE
+      timeout: 30
+    model_info:
+      tier: offline_fallback
+      local_only: true
+
+  - model_name: candidate-eval
+    litellm_params:
+      model: openai/reef-lora-candidate
+      api_base: os.environ/CANDIDATE_EVAL_API_BASE
+      api_key: os.environ/CANDIDATE_EVAL_API_KEY
+      timeout: 45
+    model_info:
+      tier: shadow_canary
+      adapter_recipe: reef_seal_cispo_r32
+
+router_settings:
+  routing_strategy: latency-based-routing
+  num_retries: 2
+  timeout: 30
+  allowed_fails: 3
+  cooldown_time: 60
+  enable_pre_call_checks: true
+  fallbacks:
+    - router-fast:
+        - self-hosted-sglang
+        - swe-long-horizon
+        - edge-offline
+    - multimodal-vision:
+        - judge-cross-family
+        - edge-offline
+    - swe-long-horizon:
+        - frontier-reasoner
+        - self-hosted-sglang
+        - edge-offline
+    - frontier-reasoner:
+        - judge-cross-family
+        - swe-long-horizon
+        - edge-offline
+    - judge-cross-family:
+        - frontier-reasoner
+    - self-hosted-sglang:
+        - router-fast
+        - edge-offline
+    - candidate-eval:
+        - self-hosted-sglang
+        - router-fast
+        - edge-offline
+  context_window_fallbacks:
+    - router-fast:
+        - swe-long-horizon
+        - frontier-reasoner
+    - edge-offline:
+        - swe-long-horizon
+
+litellm_settings:
+  drop_params: true
+  set_verbose: false
+  request_timeout: 60
+  success_callback:
+    - langfuse
+  failure_callback:
+    - langfuse

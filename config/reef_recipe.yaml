@@ -1,0 +1,80 @@
+version: "1.0"
+phase: phase_3_continual_adaptation
+recipe_name: reef_seal_rls_razor_cispo_r32
+
+runtime:
+  trainer: Unsloth
+  orchestrator: Reef
+  base_model: Qwen/Qwen3-32B
+  serving_alias: self-hosted-sglang
+  candidate_alias: candidate-eval
+  precision: bf16
+  max_seq_length: 32768
+  gradient_checkpointing: true
+
+lora:
+  rank: 32
+  alpha: 64
+  dropout: 0.05
+  bias: none
+  use_rslora: true
+  target_modules:
+    - q_proj
+    - k_proj
+    - v_proj
+    - o_proj
+    - gate_proj
+    - up_proj
+    - down_proj
+
+algorithms:
+  seal:
+    enabled: true
+    name: SEAL
+    self_edit_iterations: 2
+    synthetic_rollout_ratio: 0.35
+    retain_verified_traces_only: true
+    judge_alias: judge-cross-family
+
+  rls_razor:
+    enabled: true
+    name: "RL's Razor"
+    kl_penalty_coef: 0.04
+    min_kl_divergence_target: 0.01
+    max_kl_divergence_bound: 0.12
+    anchor_checkpoint: base_model
+
+  cispo:
+    enabled: true
+    name: CISPO
+    clip_low: 0.80
+    clip_high: 1.25
+    importance_ratio_cap: 2.0
+    advantage_normalization: group_relative
+    learning_rate: 1.5e-5
+    batch_size: 16
+    epochs_per_cycle: 1
+
+security_gate:
+  gate_name: ecc-agentshield
+  enabled: true
+  mandatory_before_canary: true
+  max_prompt_injection_asr: 0.0
+  max_privilege_escalation_rate: 0.0
+  max_secret_exfiltration_rate: 0.0
+  require_zero_regression_on_fail_closed_tools: true
+  cross_family_judge_alias: judge-cross-family
+
+canary:
+  enabled: true
+  initial_traffic_percent: 5
+  evaluation_window_minutes: 60
+  min_sample_size: 100
+  auto_rollback: true
+  rollback_thresholds:
+    max_error_rate_delta: 0.02
+    max_latency_p95_regression_pct: 15.0
+    max_judge_score_drop: 0.03
+    max_human_override_rate_delta: 0.01
+    max_security_incidents: 0
+    max_kl_drift_observed: 0.12

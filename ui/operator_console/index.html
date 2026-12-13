@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Operator Console — Verifiable Agent OS v7</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/ui/operator_console/console.css">
+</head>
+<body>
+  <header class="console-header">
+    <div class="console-shell header-row">
+      <div class="header-left">
+        <a href="/" class="console-brand">VERIFIABLE AGENT OS // ADMIN CONSOLE</a>
+        <span class="env-badge">OPE GATE: 0.92 / 50 RUNS</span>
+      </div>
+      <nav class="console-nav" aria-label="Surface navigation">
+        <a href="/">Architecture</a>
+        <a href="/portal">Customer Portal</a>
+        <a href="/admin" class="is-current" aria-current="page">Operator Console</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="console-shell console-main">
+    <div class="console-top-grid">
+      <section class="panel radar-panel" aria-labelledby="radar-heading">
+        <div class="panel-head">
+          <div>
+            <p class="eyebrow">WEEKLY RESEARCH TRIAGE</p>
+            <h1 id="radar-heading" class="panel-title">5-Card Research Swipe Deck</h1>
+          </div>
+          <div class="radar-meta">
+            <span class="mono-pill" id="radar-week">week: 2026-W50</span>
+            <span class="mono-pill" id="radar-remaining">5 remaining</span>
+          </div>
+        </div>
+
+        <div id="radar-deck" class="radar-deck" aria-live="polite"></div>
+
+        <div class="swipe-controls">
+          <button type="button" id="btn-swipe-left" class="swipe-btn swipe-left">Reject (&larr;)</button>
+          <button type="button" id="btn-swipe-up" class="swipe-btn swipe-up">Escalate (&uarr;)</button>
+          <button type="button" id="btn-swipe-right" class="swipe-btn swipe-right">Approve (&rarr;)</button>
+        </div>
+
+        <ol id="radar-log" class="radar-log" aria-label="Swipe decision log"></ol>
+      </section>
+
+      <section class="panel promotion-panel" aria-labelledby="promotion-heading">
+        <div class="panel-head">
+          <div>
+            <p class="eyebrow">AUTONOMY PROMOTION GATE</p>
+            <h2 id="promotion-heading" class="panel-title">3-Estimator OPE &amp; Run Thresholds</h2>
+          </div>
+          <span class="mono-pill">IPS + DR + DM</span>
+        </div>
+
+        <div id="promotion-list" class="promotion-list"></div>
+      </section>
+    </div>
+
+    <div class="console-bottom-grid">
+      <section class="panel trace-panel" aria-labelledby="trace-heading">
+        <div class="panel-head">
+          <div>
+            <p class="eyebrow">OBSERVABILITY LINEAGE</p>
+            <h2 id="trace-heading" class="panel-title">Langfuse Trace Inspector</h2>
+          </div>
+          <span class="mono-pill">OTEL + HITL</span>
+        </div>
+        <div class="table-scroll">
+          <table class="trace-table">
+            <thead>
+              <tr>
+                <th>Trace ID</th>
+                <th>Workflow / Skill</th>
+                <th>OPE / Verify</th>
+                <th>Inspector</th>
+              </tr>
+            </thead>
+            <tbody id="trace-rows"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel wiki-panel" aria-labelledby="wiki-heading">
+        <div class="panel-head">
+          <div>
+            <p class="eyebrow">PERSISTENT KNOWLEDGE GRAPH</p>
+            <h2 id="wiki-heading" class="panel-title">Karpathy LLM Wiki Browser</h2>
+          </div>
+          <span class="mono-pill" id="wiki-active-path">wiki/index.md</span>
+        </div>
+
+        <div class="wiki-browser">
+          <nav class="wiki-nav" aria-label="Wiki documents">
+            <button type="button" class="wiki-tab is-active" data-wiki-path="index.md">wiki/index.md</button>
+            <button type="button" class="wiki-tab" data-wiki-path="hot.md">hot.md</button>
+            <button type="button" class="wiki-tab" data-wiki-path="concepts/anti-toctou-tokens.md">concepts/anti-toctou-tokens.md</button>
+            <button type="button" class="wiki-tab" data-wiki-path="concepts/three-estimator-ope.md">concepts/three-estimator-ope.md</button>
+          </nav>
+          <article class="wiki-viewer">
+            <pre id="wiki-content" class="wiki-pre"></pre>
+          </article>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <script src="/ui/operator_console/console.js" defer></script>
+</body>
+</html>

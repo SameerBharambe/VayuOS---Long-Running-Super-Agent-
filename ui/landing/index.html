@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Verifiable Agent OS v7 — Deterministic Autonomous Operations</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/ui/landing/styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a href="/" class="brand-mark">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <span>VERIFIABLE AGENT OS // v7</span>
+      </a>
+      <nav class="header-nav" aria-label="Primary navigation">
+        <a href="#planes">7-Plane Stack</a>
+        <a href="#contract">Verification Contract</a>
+        <a href="/portal" class="nav-pill">Customer Portal</a>
+        <a href="/admin" class="nav-pill nav-pill-dark">Operator Console</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero-band">
+      <div class="container hero-grid">
+        <div class="hero-editorial">
+          <p class="eyebrow">ZERO-TRUST AUTONOMOUS INFRASTRUCTURE</p>
+          <h1 class="hero-title">
+            <span class="kinetic-slot" id="kinetic-word" aria-live="polite">Verifiable</span>
+            execution for long-running enterprise agents.
+          </h1>
+          <p class="hero-lead">
+            Every tool invocation is bound by canonical HMAC-SHA256 approval tokens,
+            replayed across durable workflows, and promoted only after clearing
+            3-estimator off-policy evaluation.
+          </p>
+          <div class="hero-actions">
+            <a href="/portal" class="btn-primary">Open Customer Workspace</a>
+            <a href="/admin" class="btn-secondary">Inspect Operator Console</a>
+          </div>
+          <div class="hero-spec-strip">
+            <span>GATE: &gt;= 0.92 / 50 RUNS</span>
+            <span>OPE: IPS + DR + DM</span>
+            <span>SUMMARY: 80% ASD-STE100</span>
+          </div>
+        </div>
+
+        <aside class="hero-ledger" aria-label="Live runtime invariants">
+          <div class="ledger-head">
+            <span class="mono-label">INVARIANT LEDGER</span>
+            <span class="status-tag">ENFORCED</span>
+          </div>
+          <dl class="invariant-list">
+            <div class="invariant-row">
+              <dt>Token Binding</dt>
+              <dd><code>HMAC-SHA256(t, s, tool, args, n, exp)</code></dd>
+            </div>
+            <div class="invariant-row">
+              <dt>Durable Execution</dt>
+              <dd><code>Temporal Signal + Replay Checkpoint</code></dd>
+            </div>
+            <div class="invariant-row">
+              <dt>Promotion Gate</dt>
+              <dd><code>success &gt;= 0.92 AND runs &gt;= 50</code></dd>
+            </div>
+            <div class="invariant-row">
+              <dt>Research Cadence</dt>
+              <dd><code>5-Card Weekly Radar / /radar/swipe</code></dd>
+            </div>
+            <div class="invariant-row">
+              <dt>Human Readability</dt>
+              <dd><code>5-Bullet ASD-STE100 Before Sign-Off</code></dd>
+            </div>
+          </dl>
+        </aside>
+      </div>
+    </section>
+
+    <section id="planes" class="planes-band">
+      <div class="container planes-layout">
+        <div class="planes-rail">
+          <p class="eyebrow">LAYERED SYSTEM TOPOLOGY</p>
+          <h2 class="section-title">Seven isolated planes. Zero unverified side effects.</h2>
+          <p class="section-copy">
+            Inspired by calm autonomous maritime control systems, each plane exposes a
+            single verifiable contract to the layer above it. Select or scroll through
+            each plane to inspect its runtime guarantee.
+          </p>
+          <div class="active-plane-readout" id="active-plane-readout">
+            <div class="readout-meta">
+              <span class="mono-label" id="readout-index">PLANE 01 / 07</span>
+              <span class="readout-badge" id="readout-badge">GATEWAY</span>
+            </div>
+            <h3 class="readout-title" id="readout-title">Zero-Trust Ingress &amp; Anti-TOCTOU HITL</h3>
+            <p class="readout-detail" id="readout-detail">
+              Binds every high-risk tool call to canonical tenant, session, argument, and nonce
+              claims before execution is permitted.
+            </p>
+          </div>
+        </div>
+
+        <ol class="planes-stack" aria-label="7-plane Verifiable Agent OS architecture">
+          <li class="plane-step is-active" data-plane-index="01" data-badge="GATEWAY" data-title="Zero-Trust Ingress & Anti-TOCTOU HITL" data-detail="Binds every high-risk tool call to canonical tenant, session, argument, and nonce claims before execution is permitted.">
+            <div class="plane-num">01</div>
+            <div class="plane-body">
+              <h3>Zero-Trust Ingress &amp; Anti-TOCTOU HITL</h3>
+              <p>Canonical JSON payload signing prevents argument tampering between approval and execution.</p>
+              <code class="plane-primitive">gateway/hitl_server.py :: sign_approval_token()</code>
+            </div>
+          </li>
+          <li class="plane-step" data-plane-index="02" data-badge="DURABLE" data-title="Temporal Durable Workflow Kernel" data-detail="Suspends long-running agent graphs cleanly across hours or days while awaiting human cryptographic sign-off.">
+            <div class="plane-num">02</div>
+            <div class="plane-body">
+              <h3>Temporal Durable Workflow Kernel</h3>
+              <p>Deterministic workflow state resumes on verified <code>approval_decision</code> signals without re-running completed steps.</p>
+              <code class="plane-primitive">SignalDispatcher.dispatch_signal(workflow_id, "approval_decision")</code>
+            </div>
+          </li>
+          <li class="plane-step" data-plane-index="03" data-badge="SANDBOX" data-title="Least-Privilege Tool & OAuth Scope Enforcer" data-detail="Narrows every coworker step to explicit OAuth scope tokens and isolated sandbox execution boundaries.">
+            <div class="plane-num">03</div>
+            <div class="plane-body">
+              <h3>Least-Privilege Tool &amp; OAuth Scope Enforcer</h3>
+              <p>Coworkers execute strictly within user-selected OAuth scope pills and verified argument schemas.</p>
+              <code class="plane-primitive">scopes: read:ledger | write:drafts | exec:sandbox</code>
+            </div>
+          </li>
+          <li class="plane-step" data-plane-index="04" data-badge="DISTILL" data-title="Multi-Modal Distillation & ASD-STE100" data-detail="Compresses complex execution diffs into five plain-language bullets at 80% Simplified Technical English compliance.">
+            <div class="plane-num">04</div>
+            <div class="plane-body">
+              <h3>Multi-Modal Distillation &amp; ASD-STE100</h3>
+              <p>Operators review five unambiguous action bullets rather than raw JSON payloads.</p>
+              <code class="plane-primitive">summary_bullets[0..4] // 80% ASD-STE100</code>
+            </div>
+          </li>
+          <li class="plane-step" data-plane-index="05" data-badge="EVAL" data-title="3-Estimator Off-Policy Evaluation Gate" data-detail="Requires IPS, Doubly Robust, and Direct Method estimators to agree before promoting any policy to autonomy.">
+            <div class="plane-num">05</div>
+            <div class="plane-body">
+              <h3>3-Estimator Off-Policy Evaluation Gate</h3>
+              <p>Autonomy promotion unlocks only at <code>&gt;= 0.92</code> accuracy over <code>&gt;= 50</code> runs with unanimous OPE pass.</p>
+              <code class="plane-primitive">estimators: [IPS, DR, DM] :: promote_threshold = 0.92</code>
+            </div>
+          </li>
+          <li class="plane-step" data-plane-index="06" data-badge="OBSERVE" data-title="Langfuse Trace & Cryptographic Audit Trail" data-detail="Links every signed decision, workflow signal, and LLM span to an immutable trace inspector URL.">
+            <div class="plane-num">06</div>
+            <div class="plane-body">
+              <h3>Langfuse Trace &amp; Cryptographic Audit Trail</h3>
+              <p>Full span lineage from coworker goal bar to signed Temporal signal and verified outcome.</p>
+              <code class="plane-primitive">trace_id -&gt; Langfuse Span + Nonce Audit</code>
+            </div>
+          </li>
+          <li class="plane-step" data-plane-index="07" data-badge="WIKI" data-title="Karpathy LLM Wiki & Weekly 5-Card Radar" data-detail="Synthesizes operational learnings into curated markdown knowledge and caps weekly research triage at five swipe cards.">
+            <div class="plane-num">07</div>
+            <div class="plane-body">
+              <h3>Karpathy LLM Wiki &amp; Weekly 5-Card Radar</h3>
+              <p>Persistent <code>wiki/index.md</code>, <code>hot.md</code>, and <code>concepts/</code> pages evolve alongside operator radar swipes.</p>
+              <code class="plane-primitive">/radar/swipe :: max_weekly_radar_cards = 5</code>
+            </div>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <section id="contract" class="contract-band">
+      <div class="container contract-grid">
+        <div class="contract-col">
+          <p class="eyebrow">ARCHITECTURAL DISCIPLINE</p>
+          <h2 class="section-title">Built for operators who verify, not hype.</h2>
+          <p class="section-copy">
+            Long-running autonomous systems fail silently when prompts drift or tool
+            arguments mutate after approval. Verifiable Agent OS v7 replaces opaque
+            agent loops with inspectable cryptographic and statistical gates.
+          </p>
+        </div>
+        <div class="contract-col contract-table-wrap">
+          <table class="contract-table">
+            <thead>
+              <tr>
+                <th>Surface</th>
+                <th>Primary Focal Interaction</th>
+                <th>Bound Endpoint</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><a href="/">Landing (<code>/</code>)</a></td>
+                <td>7-Plane Architecture Inspector</td>
+                <td><code>Static + Reduced-Motion Gate</code></td>
+              </tr>
+              <tr>
+                <td><a href="/portal">Customer Portal (<code>/portal</code>)</a></td>
+                <td>5-Bullet 1-Tap Approval Cards</td>
+                <td><code>/approvals/request</code>, <code>/approvals/decide</code></td>
+              </tr>
+              <tr>
+                <td><a href="/admin">Operator Console (<code>/admin</code>)</a></td>
+                <td>Weekly 5-Card Research Swipe Deck</td>
+                <td><code>/radar/swipe</code>, <code>/admin/wiki/read</code></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span>Verifiable Agent OS (v7) — Zero-Trust, OPE-Gated Autonomy</span>
+      <div class="footer-links">
+        <a href="/portal">Customer Portal</a>
+        <a href="/admin">Operator Console</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="/ui/landing/landing.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,64 @@
+version: "1.0"
+policy_name: verifiable_agent_budget_policy
+
+global:
+  currency: USD
+  max_depth: 2
+  default_ttl_hours: 24
+  enforce_fail_closed_on_exhaustion: true
+
+per_task:
+  max_usd: 5.00
+  soft_warn_usd: 3.50
+  max_input_tokens: 400000
+  max_output_tokens: 100000
+  max_total_tokens: 500000
+  ttl_hours: 24
+  subagent_ttl_hours: 4
+  max_depth: 2
+  max_tool_calls: 120
+
+per_tenant:
+  max_usd_daily: 150.00
+  max_usd_monthly: 2500.00
+  max_tokens_daily: 15000000
+  max_tokens_monthly: 250000000
+  ttl_hours: 720
+  max_concurrent_tasks: 25
+  rate_limit_rpm: 120
+
+virtual_card_defaults:
+  currency: USD
+  enabled: true
+  require_hitl_signature: true
+  default_single_tx_cap_usd: 100.00
+  default_per_merchant_daily_cap_usd: 250.00
+  default_per_merchant_monthly_cap_usd: 1000.00
+  default_ttl_hours: 12
+  hitl_mandatory_above_usd: 50.00
+  allowed_merchant_categories:
+    - cloud_compute
+    - developer_tools
+    - api_usage
+    - saas_subscriptions
+  blocked_merchant_categories:
+    - gambling
+    - wire_transfer
+    - crypto_exchange
+    - cash_advance
+  merchant_caps:
+    default:
+      max_single_tx_usd: 100.00
+      max_daily_usd: 250.00
+      max_monthly_usd: 1000.00
+      ttl_hours: 12
+    cloud_compute:
+      max_single_tx_usd: 250.00
+      max_daily_usd: 500.00
+      max_monthly_usd: 2000.00
+      ttl_hours: 24
+    saas_subscriptions:
+      max_single_tx_usd: 75.00
+      max_daily_usd: 150.00
+      max_monthly_usd: 500.00
+      ttl_hours: 24

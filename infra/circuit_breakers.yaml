@@ -1,0 +1,135 @@
+version: "1.0"
+policy_name: verifiable_agent_circuit_breakers
+
+defaults:
+  window_seconds: 60
+  failure_threshold: 3
+  recovery_timeout_seconds: 30
+  half_open_max_calls: 2
+
+tool_classes:
+  mutating:
+    mode: fail_closed
+    description: "State-mutating repository, database, CRM, or external API write tools."
+    require_hitl_signature: true
+    require_idempotency_key: true
+    on_dependency_failure: reject_and_halt
+    blocked_when_dependencies_open:
+      - temporal
+      - infisical
+    allowed_fallback: null
+
+  payment:
+    mode: fail_closed
+    description: "Financial, virtual card, Stripe, billing, or disbursement tools."
+    require_hitl_signature: true
+    require_virtual_card_cap_check: true
+    require_idempotency_key: true
+    on_dependency_failure: reject_and_halt
+    blocked_when_dependencies_open:
+      - temporal
+      - infisical
+    allowed_fallback: null
+
+  shell:
+    mode: fail_closed
+    description: "Arbitrary shell, container, or E2B code-execution tools."
+    require_sandbox_isolation: true
+    require_hitl_signature: true
+    on_dependency_failure: reject_and_halt
+    blocked_when_dependencies_open:
+      - temporal
+      - infisical
+    allowed_fallback: null
+
+  read_only:
+    mode: fail_open
+    description: "Non-mutating inspection, classification, and Tier 0 Silent Pass paths."
+    require_hitl_signature: false
+    on_dependency_failure: degrade_gracefully
+    allowed_fallback: edge-offline
+
+dependencies:
+  Temporal:
+    service_id: temporal
+    endpoint_env: TEMPORAL_ADDRESS
+    timeout_ms: 2500
+    failure_threshold: 3
+    recovery_timeout_seconds: 45
+    mutating_tools_mode: fail_closed
+    non_mutating_mode: fail_open
+    on_open:
+      mutating_action: block_execution
+      tier0_action: Silent Pass
+      llm_fallback_alias: edge-offline
+      llm_fallback_provider: Ollama
+      emit_local_audit_spool: true
+
+  Infisical:
+    service_id: infisical
+    endpoint_env: INFISICAL_URL
+    timeout_ms: 2000
+    failure_threshold: 3
+    recovery_timeout_seconds: 30
+    mutating_tools_mode: fail_closed
+    non_mutating_mode: fail_open
+    on_open:
+      mutating_action: block_secret_lease_and_halt
+      tier0_action: Silent Pass
+      llm_fallback_alias: edge-offline
+      llm_fallback_provider: Ollama
+      allow_cached_read_only_tokens: false
+
+  Supermemory:
+    service_id: supermemory
+    endpoint_env: SUPERMEMORY_URL
+    timeout_ms: 1500
+    failure_threshold: 4
+    recovery_timeout_seconds: 30
+    mutating_tools_mode: fail_closed
+    non_mutating_mode: fail_open
+    on_open:
+      mutating_action: require_explicit_user_confirmation
+      tier0_action: Silent Pass
+      llm_fallback_alias: edge-offline
+      llm_fallback_provider: Ollama
+      bypass_memory_enrichment: true
+
+  Langfuse:
+    service_id: langfuse
+    endpoint_env: LANGFUSE_HOST
+    timeout_ms: 1500
+    failure_threshold: 5
+    recovery_timeout_seconds: 20
+    mutating_tools_mode: fail_closed
+    non_mutating_mode: fail_open
+    on_open:
+      mutating_action: continue_with_local_wal_spool
+      tier0_action: Silent Pass
+      llm_fallback_alias: edge-offline
+      llm_fallback_provider: Ollama
+      spool_telemetry_to_disk: true
+
+offline_fallbacks:
+  tier0_silent_pass:
+    mode: fail_open
+    tier: tier0
+    action: Silent Pass
+    max_latency_ms: 5
+    triggers_on_unreachable:
+      - Temporal
+      - Infisical
+      - Supermemory
+      - Langfuse
+
+  edge_offline:
+    mode: fail_open
+    model_alias: edge-offline
+    provider: Ollama
+    litellm_model: ollama/qwen3:4b
+    permit_mutating_tools: false
+    triggers_on_unreachable:
+      - Temporal
+      - Infisical
+      - Supermemory
+      - Langfuse

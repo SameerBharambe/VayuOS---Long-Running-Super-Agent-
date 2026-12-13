@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Customer Workspace — Verifiable Agent OS v7</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/ui/customer_portal/portal.css">
+</head>
+<body>
+  <header class="portal-header">
+    <div class="portal-shell header-row">
+      <div class="header-left">
+        <a href="/" class="workspace-brand">VERIFIABLE AGENT OS // PORTAL</a>
+        <span class="session-chip">tenant-acme :: sess-07</span>
+      </div>
+      <nav class="portal-nav" aria-label="Surface navigation">
+        <a href="/">Architecture</a>
+        <a href="/portal" class="is-current" aria-current="page">Customer Portal</a>
+        <a href="/admin">Operator Console</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="portal-shell portal-main">
+    <section class="goal-panel" aria-labelledby="goal-heading">
+      <div class="panel-header">
+        <div>
+          <p class="eyebrow">COWORKER EXECUTION INTENT</p>
+          <h1 id="goal-heading" class="portal-title">Stage a scoped coworker run.</h1>
+        </div>
+        <span class="ste-badge">80% ASD-STE100 SUMMARY</span>
+      </div>
+
+      <form id="goal-form" class="goal-form">
+        <label class="sr-only" for="goal-input">Single-sentence coworker goal</label>
+        <input
+          id="goal-input"
+          class="goal-input"
+          type="text"
+          maxlength="220"
+          value="Reconcile Q4 vendor ledger entries and stage one draft payout batch for human review."
+          placeholder="Describe one coworker task in a single sentence..."
+          required
+        >
+        <button type="submit" class="btn-stage">Stage Approval Card</button>
+      </form>
+
+      <div class="scope-bar" role="group" aria-label="1-click OAuth least-privilege scopes">
+        <span class="scope-label">OAuth Scopes:</span>
+        <button type="button" class="scope-pill is-selected" data-scope="read:ledger" aria-pressed="true">read:ledger</button>
+        <button type="button" class="scope-pill is-selected" data-scope="write:drafts" aria-pressed="true">write:drafts</button>
+        <button type="button" class="scope-pill" data-scope="exec:sandbox" aria-pressed="false">exec:sandbox</button>
+        <button type="button" class="scope-pill" data-scope="hitl:remittance" aria-pressed="false">hitl:remittance</button>
+        <span class="scope-summary" id="scope-summary">Active mask: read:ledger, write:drafts</span>
+      </div>
+    </section>
+
+    <div class="workspace-columns">
+      <section class="approvals-column" aria-labelledby="approvals-heading">
+        <div class="section-head">
+          <div>
+            <p class="eyebrow">ANTI-TOCTOU HITL QUEUE</p>
+            <h2 id="approvals-heading" class="section-title">1-Tap Approval Cards</h2>
+          </div>
+          <span class="queue-count" id="pending-count">2 pending</span>
+        </div>
+
+        <div id="approval-cards" class="approval-list" aria-live="polite"></div>
+      </section>
+
+      <aside class="outcomes-column" aria-labelledby="outcomes-heading">
+        <div class="section-head">
+          <div>
+            <p class="eyebrow">DETERMINISTIC LEDGER</p>
+            <h2 id="outcomes-heading" class="section-title">Verified Outcome Feed</h2>
+          </div>
+          <span class="mono-meta" id="outcome-count">2 verified</span>
+        </div>
+
+        <ol id="outcome-feed" class="outcome-feed" aria-live="polite"></ol>
+      </aside>
+    </div>
+  </main>
+
+  <script src="/ui/customer_portal/portal.js" defer></script>
+</body>
+</html>

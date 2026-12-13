@@ -1,0 +1,232 @@
+"""Pytest suite for Wave 3 Track 3E Anti-Slop 3-Surface UI and FastAPI UI server."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from gateway.hitl_server import create_hitl_app
+from ui.ui_server import create_ui_app, mount_ui_on_app
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+UI_ROOT = REPO_ROOT / "ui"
+
+SURFACE_HTML_PATHS: list[tuple[str, str]] = [
+    ("/", "Verifiable Agent OS"),
+    ("/portal", "1-Tap Approval Cards"),
+    ("/admin", "5-Card Research Swipe Deck"),
+]
+
+STATIC_ASSET_PATHS: list[str] = [
+    "/ui/landing/styles.css",
+    "/ui/landing/landing.js",
+    "/ui/customer_portal/portal.css",
+    "/ui/customer_portal/portal.js",
+    "/ui/operator_console/console.css",
+    "/ui/operator_console/console.js",
+]
+
+CSS_ASSET_FILES: list[Path] = [
+    UI_ROOT / "landing" / "styles.css",
+    UI_ROOT / "customer_portal" / "portal.css",
+    UI_ROOT / "operator_console" / "console.css",
+]
+
+JS_ASSET_FILES: list[Path] = [
+    UI_ROOT / "landing" / "landing.js",
+    UI_ROOT / "customer_portal" / "portal.js",
+    UI_ROOT / "operator_console" / "console.js",
+]
+
+ALL_UI_SOURCE_FILES: list[Path] = [
+    UI_ROOT / "landing" / "index.html",
+    UI_ROOT / "customer_portal" / "index.html",
+    UI_ROOT / "operator_console" / "index.html",
+    *CSS_ASSET_FILES,
+    *JS_ASSET_FILES,
+]
+
+FORBIDDEN_PURPLE_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"#7c3aed", re.IGNORECASE),
+    re.compile(r"#8b5cf6", re.IGNORECASE),
+    re.compile(r"#a855f7", re.IGNORECASE),
+    re.compile(r"#9333ea", re.IGNORECASE),
+    re.compile(r"\bpurple\b", re.IGNORECASE),
+    re.compile(r"\bviolet\b", re.IGNORECASE),
+)
+
+FORBIDDEN_SLOP_SECTIONS: tuple[str, ...] = (
+    "testimonial",
+    "trusted by",
+    "customer-logos",
+    "customer logos",
+    "five-star",
+    "star-rating",
+    "verified buyers",
+    "three-card-grid",
+    "repeat(3, 1fr)",
+)
+
+
+def _client() -> TestClient:
+    return TestClient(create_ui_app())
+
+
+def test_design_plan_specifies_tokens_and_surfaces() -> None:
+    """Verify `ui/design_plan.md` defines the exact typography and 5-color palette."""
+    plan_path = UI_ROOT / "design_plan.md"
+    assert plan_path.is_file()
+    content = plan_path.read_text(encoding="utf-8")
+
+    for required in (
+        "Instrument Serif",
+        "IBM Plex Sans",
+        "JetBrains Mono",
+        "#F6F4EF",
+        "#141619",
+        "#525B66",
+        "#0E7490",
+        "#B45309",
+    ):
+        assert required in content
+
+
+@pytest.mark.parametrize(("route", "marker"), SURFACE_HTML_PATHS)
+def test_surface_routes_return_200_with_html(route: str, marker: str) -> None:
+    """Verify `/`, `/portal`, and `/admin` return HTTP 200 with HTML payloads."""
+    client = _client()
+    response = client.get(route)
+    assert response.status_code == 200
+    assert "text/html" in response.headers["content-type"]
+    assert marker in response.text
+
+
+@pytest.mark.parametrize("asset_route", STATIC_ASSET_PATHS)
+def test_static_css_and_js_assets_return_200(asset_route: str) -> None:
+    """Verify every surface CSS and JS asset is served cleanly with HTTP 200."""
+    client = _client()
+    response = client.get(asset_route)
+    assert response.status_code == 200
+    assert len(response.text.strip()) > 100
+
+
+def test_surface_contracts_wired_to_gateway_and_observability() -> None:
+    """Verify portal and console reference the required HITL, OPE, Langfuse, and Wiki hooks."""
+    portal_html = (UI_ROOT / "customer_portal" / "index.html").read_text(encoding="utf-8")
+    portal_js = (UI_ROOT / "customer_portal" / "portal.js").read_text(encoding="utf-8")
+    console_html = (UI_ROOT / "operator_console" / "index.html").read_text(encoding="utf-8")
+    console_js = (UI_ROOT / "operator_console" / "console.js").read_text(encoding="utf-8")
+
+    assert "80% ASD-STE100" in portal_html
+    assert "/approvals/request" in portal_js
+    assert "/approvals/decide" in portal_js
+
+    assert "Langfuse" in console_html
+    assert "Karpathy LLM Wiki" in console_html
+    assert "0.92" in console_html
+    assert "50" in console_html
+    assert "/radar/swipe" in console_js
+    assert "wiki/index.md" in console_html
+    assert "hot.md" in console_html
+    assert "concepts/" in console_html
+
+
+@pytest.mark.parametrize("source_file", ALL_UI_SOURCE_FILES)
+def test_zero_purple_gradients_and_zero_fabricated_slop(source_file: Path) -> None:
+    """Ensure zero purple-gradient AI-slop and zero fabricated logos/reviews exist."""
+    text = source_file.read_text(encoding="utf-8")
+    for pattern in FORBIDDEN_PURPLE_PATTERNS:
+        assert not pattern.search(text), f"Forbidden purple match in {source_file}: {pattern.pattern}"
+
+    lowered = text.lower()
+    for phrase in FORBIDDEN_SLOP_SECTIONS:
+        assert phrase not in lowered, f"Forbidden slop phrase '{phrase}' in {source_file}"
+
+
+@pytest.mark.parametrize("css_file", CSS_ASSET_FILES)
+def test_css_supports_reduced_motion_and_responsive_breakpoints(css_file: Path) -> None:
+    """Verify CSS includes `prefers-reduced-motion` and 390px/640px/1440px media rules."""
+    css = css_file.read_text(encoding="utf-8")
+    assert "@media (prefers-reduced-motion: reduce)" in css
+    assert "@media (max-width: 640px)" in css
+    assert "@media (max-width: 390px)" in css
+    assert "@media (min-width: 1440px)" in css
+
+
+@pytest.mark.parametrize("js_file", JS_ASSET_FILES)
+def test_js_gates_motion_with_matchmedia(js_file: Path) -> None:
+    """Verify JS checks `prefers-reduced-motion: reduce` before animating."""
+    js = js_file.read_text(encoding="utf-8")
+    assert "prefers-reduced-motion: reduce" in js
+
+
+def test_path_traversal_and_unknown_surfaces_are_blocked(tmp_path: Path) -> None:
+    """Ensure safe path resolution prevents directory escape on assets and wiki reads."""
+    wiki_dir = tmp_path / "wiki"
+    wiki_dir.mkdir()
+    (wiki_dir / "index.md").write_text("# Index", encoding="utf-8")
+    secret_file = tmp_path / "secret.md"
+    secret_file.write_text("TOP SECRET", encoding="utf-8")
+
+    client = TestClient(create_ui_app(wiki_dir=wiki_dir))
+
+    bad_asset = client.get("/ui/landing/%2e%2e/ui_server.py")
+    assert bad_asset.status_code in {403, 404}
+
+    unknown_surface = client.get("/ui/unknown/index.html")
+    assert unknown_surface.status_code == 404
+
+    bad_wiki = client.get("/admin/wiki/read", params={"path": "../secret.md"})
+    assert bad_wiki.status_code == 403
+
+    good_wiki = client.get("/admin/wiki/read", params={"path": "index.md"})
+    assert good_wiki.status_code == 200
+    assert good_wiki.json()["content"] == "# Index"
+
+
+def test_ui_mounts_cleanly_alongside_hitl_server() -> None:
+    """Verify `mount_ui_on_app` composes `/`, `/portal`, `/admin` with HITL endpoints."""
+    hitl_app = create_hitl_app(signing_secret="test-secret")
+    mount_ui_on_app(hitl_app)
+    client = TestClient(hitl_app)
+
+    assert client.get("/").status_code == 200
+    assert client.get("/portal").status_code == 200
+    assert client.get("/admin").status_code == 200
+
+    req_res = client.post(
+        "/approvals/request",
+        json={
+            "request_id": "ui-smoke-1",
+            "tenant_id": "tenant-acme",
+            "session_id": "sess-07",
+            "workflow_id": "wf-ui-1",
+            "tool_name": "ledger.stage_payout_batch",
+            "args": {"batch_id": "Q4-1"},
+            "summary_bullets": [
+                "Read verified invoices.",
+                "Match purchase orders.",
+                "Write one draft batch.",
+                "Skip external transfers.",
+                "Expire after 300 seconds.",
+            ],
+        },
+    )
+    assert req_res.status_code == 201
+
+    decide_res = client.post(
+        "/approvals/decide",
+        json={"request_id": "ui-smoke-1", "approved": True, "decided_by": "portal-user"},
+    )
+    assert decide_res.status_code == 200
+    assert decide_res.json()["approval_token"]
+
+    swipe_res = client.post(
+        "/radar/swipe",
+        json={"card_id": "card-01", "direction": "right", "week_id": "2026-W50"},
+    )
+    assert swipe_res.status_code == 200
+    assert swipe_res.json()["action"] == "approved"

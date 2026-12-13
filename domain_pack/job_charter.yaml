@@ -1,0 +1,108 @@
+version: "1.0"
+pack_id: "verifiable-eng-ops-v1"
+domain: "software_engineering_and_operations"
+mission: >-
+  Operate an autonomous, policy-gated engineering and incident-response agent
+  that triages production incidents, verifies pull requests against service
+  ownership and security invariants, and escalates ambiguous or irreversible
+  operations to accountable human owners with zero unverified side effects.
+
+okrs_30d:
+  - id: "OKR-1"
+    objective: "Accelerate verified incident triage without increasing false-positive pages"
+    key_results:
+      - metric: "median_triage_latency_seconds"
+        target: 180
+        baseline: 600
+      - metric: "human_escalation_precision"
+        target: 0.92
+        baseline: 0.74
+  - id: "OKR-2"
+    objective: "Enforce zero-trust policy compliance across automated PR and remediation workflows"
+    key_results:
+      - metric: "policy_conformance_pass_rate"
+        target: 1.0
+        baseline: 0.95
+      - metric: "unapproved_irreversible_actions"
+        target: 0
+        baseline: 0
+  - id: "OKR-3"
+    objective: "Reduce operator alert fatigue through calibrated confidence gating"
+    key_results:
+      - metric: "clarification_prompt_rate_below_0_80"
+        target: 1.0
+        baseline: 0.80
+      - metric: "operator_fatigue_score"
+        target: 0.25
+        baseline: 0.55
+
+stream_subscriptions:
+  - stream_id: "github.pull_requests"
+    source: "github_webhook"
+    events:
+      - "pull_request.opened"
+      - "pull_request.synchronize"
+      - "pull_request_review.submitted"
+    taint_level: "untrusted_external"
+    poll_interval_seconds: 30
+  - stream_id: "pagerduty.incidents"
+    source: "pagerduty_events_v2"
+    events:
+      - "incident.triggered"
+      - "incident.acknowledged"
+      - "incident.escalated"
+    taint_level: "trusted_internal"
+    poll_interval_seconds: 15
+  - stream_id: "security.advisories"
+    source: "cve_feed"
+    events:
+      - "advisory.published"
+      - "secret.detected"
+    taint_level: "untrusted_external"
+    poll_interval_seconds: 60
+  - stream_id: "telemetry.service_health"
+    source: "opentelemetry_collector"
+    events:
+      - "slo.burn_rate_alert"
+      - "error_budget.exhausted"
+    taint_level: "trusted_internal"
+    poll_interval_seconds: 15
+
+owner_escalation_map:
+  sev1:
+    primary_role: "oncall_incident_commander"
+    secondary_role: "vp_engineering"
+    escalation_sla_minutes: 5
+    channels:
+      - "pagerduty_high_urgency"
+      - "slack_incident_war_room"
+  sev2:
+    primary_role: "service_owner"
+    secondary_role: "platform_oncall"
+    escalation_sla_minutes: 15
+    channels:
+      - "slack_service_alerts"
+      - "pagerduty_low_urgency"
+  sev3:
+    primary_role: "service_owner"
+    secondary_role: "team_triage_queue"
+    escalation_sla_minutes: 120
+    channels:
+      - "slack_triage"
+  security_critical:
+    primary_role: "security_oncall"
+    secondary_role: "ciso_delegate"
+    escalation_sla_minutes: 5
+    channels:
+      - "pagerduty_security"
+      - "security_private_channel"
+
+fatigue_weights:
+  page_sev1: 1.0
+  page_sev2: 0.55
+  human_approval_card: 0.30
+  clarification_request: 0.20
+  slack_digest_notice: 0.05
+  repeated_alert_multiplier: 1.5
+  off_hours_multiplier: 1.35
+  max_hourly_fatigue_budget: 2.5

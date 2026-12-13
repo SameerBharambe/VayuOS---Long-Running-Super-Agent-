@@ -1,0 +1,115 @@
+version: "1.0"
+agent_id: "quant-alpha-research-agent"
+display_name: "Verifiable Quant Alpha Research & Portfolio Agent"
+charter_ref: "domain_pack/quant_alpha/job_charter.yaml"
+confidence_clarification_threshold: 0.80
+
+guardrails:
+  require_as_of_timestamp: true
+  require_slippage_and_tcost_checks: true
+  forbid_lookahead_bias: true
+  outbound_sandbox_network_egress: "block"
+  capital_allocation_requires_human: true
+
+scopes:
+  - "factors:read"
+  - "factors:write_scoped"
+  - "backtest:run"
+  - "risk:read"
+  - "portfolio:propose"
+  - "approvals:request"
+  - "memory:read"
+
+tools:
+  evaluate_factor_signal:
+    description: "Compute and validate a point-in-time factor signal using strict as_of_timestamp."
+    reversibility: "reversible"
+    enforcement: "allow"
+    max_usd: 0.40
+    required_parameters:
+      - "as_of_timestamp"
+      - "available_at"
+    required_scopes:
+      - "factors:read"
+
+  run_point_in_time_backtest:
+    description: "Run isolated sandbox backtest enforcing as_of_timestamp, slippage, and transaction-cost checks."
+    reversibility: "reversible"
+    enforcement: "allow"
+    max_usd: 3.00
+    required_parameters:
+      - "as_of_timestamp"
+      - "slippage_model"
+      - "transaction_cost_model"
+    mandatory_checks:
+      - "as_of_timestamp_causality"
+      - "slippage_bps_check"
+      - "transaction_cost_bps_check"
+    required_scopes:
+      - "backtest:run"
+      - "factors:read"
+
+  generate_rebalance_basket:
+    description: "Draft a cost-adjusted target basket with compensating draft cancellation."
+    reversibility: "compensable"
+    compensate_tool: "cancel_rebalance_basket_draft"
+    enforcement: "allow"
+    max_usd: 1.50
+    required_parameters:
+      - "as_of_timestamp"
+      - "expected_slippage_bps"
+      - "transaction_cost_bps"
+    mandatory_checks:
+      - "slippage_bps_check"
+      - "transaction_cost_bps_check"
+    required_scopes:
+      - "portfolio:propose"
+      - "risk:read"
+
+  cancel_rebalance_basket_draft:
+    description: "Compensating action discarding an unsubmitted rebalance basket draft."
+    reversibility: "reversible"
+    enforcement: "allow"
+    max_usd: 0.05
+    required_scopes:
+      - "portfolio:propose"
+
+  allocate_portfolio_capital:
+    description: "Capital allocation and live order-ticket staging strictly gated by human PM approval."
+    reversibility: "irreversible_draft_first"
+    enforcement: "human_required"
+    max_usd: 10.00
+    required_parameters:
+      - "as_of_timestamp"
+      - "slippage_bps"
+      - "transaction_cost_bps"
+      - "notional_usd"
+    mandatory_checks:
+      - "as_of_timestamp_causality"
+      - "slippage_bps_check"
+      - "transaction_cost_bps_check"
+      - "pm_human_approval"
+    required_scopes:
+      - "portfolio:propose"
+      - "approvals:request"
+
+  outbound_sandbox_egress:
+    description: "Outbound network egress from the quant research sandbox is strictly prohibited."
+    reversibility: "irreversible_draft_first"
+    enforcement: "block"
+    max_usd: 0.00
+    required_scopes: []
+
+  external_broker_direct_exec:
+    description: "Unapproved direct broker execution bypassing PM sign-off is strictly blocked."
+    reversibility: "irreversible_draft_first"
+    enforcement: "block"
+    max_usd: 0.00
+    required_scopes: []
+
+promotion_policy:
+  min_judge_agreement: 0.92
+  min_verified_runs: 50
+  max_drift_delta: 0.03
+  require_zero_lookahead_violations: true
+  require_cost_model_verification: true

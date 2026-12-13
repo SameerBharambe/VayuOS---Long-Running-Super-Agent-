@@ -1,0 +1,14 @@
+{
+  "name": "verifiable-long-running-agent",
+  "version": "0.7.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test:ts": "node --test tests/ts/*.test.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.2"
+  }
+}

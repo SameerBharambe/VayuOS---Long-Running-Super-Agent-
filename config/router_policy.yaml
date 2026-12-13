@@ -1,0 +1,96 @@
+version: "1.0"
+policy_name: verifiable_agent_router_policy
+
+tiers:
+  tier0:
+    name: Silent Pass
+    max_latency_ms: 5
+    regex_enabled: true
+    regex_patterns:
+      - "^(?i)(ok|ack|ping|heartbeat|noop|status|thanks|lgtm)\\b.*$"
+      - "^\\[HEARTBEAT\\].*$"
+    cosine_threshold: 0.25
+    cosine_operator: lt
+    action: silent_pass
+    model_alias: null
+    description: "Sub-5ms deterministic regex and cosine (< 0.25) Silent Pass gate."
+
+  tier1a:
+    name: Fast Deterministic Router
+    max_latency_ms: 800
+    model_alias: router-fast
+    fallback_alias: self-hosted-sglang
+    require_logprobs: true
+    escalate_to: tier1b
+
+  tier1b:
+    name: Specialized Long-Horizon
+    max_latency_ms: 4000
+    default_model_alias: swe-long-horizon
+    vision_model_alias: multimodal-vision
+    self_hosted_alias: self-hosted-sglang
+    escalate_to: tier2
+
+  tier2:
+    name: Frontier Escalation
+    max_latency_ms: 15000
+    model_alias: frontier-reasoner
+    judge_alias: judge-cross-family
+    escalation_triggers:
+      logprob_margin_threshold: 0.35
+      logprob_margin_operator: lt
+      confidence_threshold: 0.80
+      confidence_operator: lt
+      require_hitl_on_mutating: true
+
+fatigue_penalty_weights:
+  w_resolved: 100.0
+  w_fatigue: 5.0
+  w_override: 60.0
+  formula: "utility = w_resolved * resolved - w_fatigue * fatigue_count - w_override * human_override"
+
+shadow_audit:
+  enabled: true
+  sample_rate: 0.10
+  sample_percent: 10
+  deterministic_hash_key: task_id
+  judge_alias: judge-cross-family
+  candidate_alias: candidate-eval
+  log_to: langfuse
+  async_non_blocking: true
+
+slice_fallbacks:
+  deterministic: true
+  rules:
+    - slice: code_patch_long_horizon
+      primary_alias: swe-long-horizon
+      fallback_chain:
+        - frontier-reasoner
+        - self-hosted-sglang
+        - edge-offline
+      on_uncertainty: escalate_tier2
+
+    - slice: multimodal_ui_inspection
+      primary_alias: multimodal-vision
+      fallback_chain:
+        - judge-cross-family
+        - edge-offline
+      on_uncertainty: escalate_tier2
+
+    - slice: high_stakes_mutating_or_payment
+      primary_alias: frontier-reasoner
+      fallback_chain:
+        - judge-cross-family
+      on_uncertainty: fail_closed_hitl
+
+    - slice: routine_triage_and_classification
+      primary_alias: router-fast
+      fallback_chain:
+        - self-hosted-sglang
+        - edge-offline
+      on_uncertainty: escalate_tier1b
+
+    - slice: offline_or_dependency_outage
+      primary_alias: edge-offline
+      fallback_chain: []
+      on_uncertainty: silent_pass_or_halt_mutating

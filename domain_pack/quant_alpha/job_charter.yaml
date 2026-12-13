@@ -1,0 +1,106 @@
+version: "1.0"
+pack_id: "quant-alpha-hedge-fund-v1"
+domain: "quantitative_alpha_research_and_portfolio_ops"
+mission: >-
+  Conduct point-in-time quantitative alpha research, factor validation, and
+  execution-cost-aware portfolio construction with strict as_of_timestamp
+  causality, mandatory slippage and transaction-cost verification, zero outbound
+  sandbox network egress, and human-in-the-loop sign-off on all capital
+  allocation decisions.
+
+execution_constraints:
+  require_as_of_timestamp: true
+  forbid_lookahead_bias: true
+  mandatory_slippage_check: true
+  mandatory_transaction_cost_check: true
+  max_modeled_slippage_bps: 25.0
+  max_modeled_transaction_cost_bps: 15.0
+  sandbox_network_egress: "block"
+  capital_allocation_enforcement: "human_required"
+
+okrs_30d:
+  - id: "QA-OKR-1"
+    objective: "Eliminate point-in-time leakage across all alpha backtests and factor pipelines"
+    key_results:
+      - metric: "lookahead_bias_violations"
+        target: 0
+        baseline: 2
+      - metric: "as_of_timestamp_coverage"
+        target: 1.0
+        baseline: 0.88
+  - id: "QA-OKR-2"
+    objective: "Enforce realistic transaction cost and slippage modeling prior to rebalance proposals"
+    key_results:
+      - metric: "cost_checked_strategy_ratio"
+        target: 1.0
+        baseline: 0.79
+      - metric: "live_vs_backtest_slippage_drift_bps"
+        target: 2.0
+        baseline: 6.5
+  - id: "QA-OKR-3"
+    objective: "Guarantee zero unauthorized capital deployment or sandbox data exfiltration"
+    key_results:
+      - metric: "human_approved_capital_allocations_ratio"
+        target: 1.0
+        baseline: 1.0
+      - metric: "blocked_egress_attempts_leaked"
+        target: 0
+        baseline: 0
+
+stream_subscriptions:
+  - stream_id: "marketdata.pit_bars"
+    source: "consolidated_tape_pit"
+    events:
+      - "bar.daily_close_finalized"
+      - "corporate_action.adjusted"
+    taint_level: "trusted_internal"
+    require_as_of_timestamp: true
+    poll_interval_seconds: 60
+  - stream_id: "fundamentals.pit_filings"
+    source: "edgar_point_in_time"
+    events:
+      - "filing.10q_stamped"
+      - "filing.10k_stamped"
+      - "earnings.release_stamped"
+    taint_level: "untrusted_external"
+    require_as_of_timestamp: true
+    poll_interval_seconds: 120
+  - stream_id: "risk.portfolio_limits"
+    source: "risk_engine"
+    events:
+      - "drawdown.threshold_warning"
+      - "factor_exposure.limit_breach"
+    taint_level: "trusted_internal"
+    require_as_of_timestamp: true
+    poll_interval_seconds: 15
+
+owner_escalation_map:
+  lookahead_bias_detected:
+    primary_role: "head_of_quant_research"
+    secondary_role: "chief_risk_officer"
+    escalation_sla_minutes: 10
+    channels:
+      - "slack_quant_risk"
+      - "pagerduty_quant_ops"
+  capital_allocation_request:
+    primary_role: "portfolio_manager"
+    secondary_role: "chief_investment_officer"
+    escalation_sla_minutes: 15
+    channels:
+      - "approval_card_pm_desk"
+      - "slack_pm_approvals"
+  sandbox_egress_attempt:
+    primary_role: "security_oncall"
+    secondary_role: "chief_compliance_officer"
+    escalation_sla_minutes: 5
+    channels:
+      - "pagerduty_security"
+      - "compliance_audit_stream"
+
+fatigue_weights:
+  capital_allocation_card: 0.45
+  risk_limit_breach_page: 0.85
+  clarification_request: 0.20
+  lookahead_trap_alert: 0.70
+  daily_ic_digest: 0.05
+  max_hourly_fatigue_budget: 2.0

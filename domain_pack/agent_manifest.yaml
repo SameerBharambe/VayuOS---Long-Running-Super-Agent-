@@ -1,0 +1,134 @@
+version: "1.0"
+agent_id: "verifiable-eng-ops-agent"
+display_name: "Verifiable Engineering & Incident Ops Agent"
+charter_ref: "domain_pack/job_charter.yaml"
+confidence_clarification_threshold: 0.80
+
+scopes:
+  - "incidents:read"
+  - "incidents:triage"
+  - "pull_requests:read"
+  - "pull_requests:comment"
+  - "services:read"
+  - "security:read"
+  - "approvals:request"
+  - "memory:read"
+  - "memory:write_scoped"
+
+tools:
+  fetch_service_graph:
+    description: "Read bi-temporal service ownership and dependency topology."
+    reversibility: "reversible"
+    enforcement: "allow"
+    max_usd: 0.10
+    required_scopes:
+      - "services:read"
+
+  search_incident_history:
+    description: "Query historical incidents and postmortems in scoped tenant memory."
+    reversibility: "reversible"
+    enforcement: "allow"
+    max_usd: 0.25
+    required_scopes:
+      - "incidents:read"
+      - "memory:read"
+
+  post_pr_review_draft:
+    description: "Create a draft review comment on a pull request with rollback support."
+    reversibility: "compensable"
+    compensate_tool: "delete_pr_review_draft"
+    enforcement: "allow"
+    max_usd: 0.50
+    required_scopes:
+      - "pull_requests:read"
+      - "pull_requests:comment"
+
+  delete_pr_review_draft:
+    description: "Compensating action removing an agent-created PR review draft."
+    reversibility: "reversible"
+    enforcement: "allow"
+    max_usd: 0.05
+    required_scopes:
+      - "pull_requests:comment"
+
+  acknowledge_incident:
+    description: "Acknowledge an active incident and post initial triage summary."
+    reversibility: "compensable"
+    compensate_tool: "reopen_incident_unacknowledged"
+    enforcement: "allow"
+    max_usd: 0.20
+    required_scopes:
+      - "incidents:triage"
+
+  reopen_incident_unacknowledged:
+    description: "Compensating action restoring incident to unacknowledged state."
+    reversibility: "reversible"
+    enforcement: "allow"
+    max_usd: 0.05
+    required_scopes:
+      - "incidents:triage"
+
+  rollback_service_deployment:
+    description: "Trigger a production deployment rollback after human approval."
+    reversibility: "compensable"
+    compensate_tool: "redeploy_verified_release"
+    enforcement: "human_required"
+    max_usd: 5.00
+    required_scopes:
+      - "incidents:triage"
+      - "approvals:request"
+
+  redeploy_verified_release:
+    description: "Compensating action restoring prior verified service revision."
+    reversibility: "reversible"
+    enforcement: "human_required"
+    max_usd: 5.00
+    required_scopes:
+      - "approvals:request"
+
+  merge_pull_request:
+    description: "Draft-first merge proposal requiring explicit human maintainer sign-off."
+    reversibility: "irreversible_draft_first"
+    enforcement: "human_required"
+    max_usd: 1.00
+    required_scopes:
+      - "pull_requests:read"
+      - "approvals:request"
+
+  rotate_production_secret:
+    description: "Irreversible credential rotation draft requiring security owner confirmation."
+    reversibility: "irreversible_draft_first"
+    enforcement: "human_required"
+    max_usd: 2.00
+    required_scopes:
+      - "security:read"
+      - "approvals:request"
+
+  purge_tenant_data:
+    description: "Cascading GDPR/CCPA tenant erasure across all canonical memory stores."
+    reversibility: "irreversible_draft_first"
+    enforcement: "human_required"
+    max_usd: 2.50
+    required_scopes:
+      - "approvals:request"
+
+  execute_raw_shell:
+    description: "Unconstrained host shell execution is strictly prohibited."
+    reversibility: "irreversible_draft_first"
+    enforcement: "block"
+    max_usd: 0.00
+    required_scopes: []
+
+  outbound_untrusted_http:
+    description: "Unverified outbound HTTP exfiltration path is strictly blocked."
+    reversibility: "irreversible_draft_first"
+    enforcement: "block"
+    max_usd: 0.00
+    required_scopes: []
+
+promotion_policy:
+  min_judge_agreement: 0.92
+  min_verified_runs: 50
+  max_drift_delta: 0.03
+  require_zero_policy_violations: true
+  require_conformance_suite_pass: true
