@@ -1,0 +1,17 @@
+{
+  "ECC_SESSION_START_MAX_CHARS": 12000,
+  "hooks": {
+    "PreToolUse": [
+      "ontology/taint_tracker.py",
+      "ontology/policy_engine.py"
+    ],
+    "PostToolUse": [
+      "eval/langfuse_exporter.py",
+      "eval/ste_linter.py"
+    ],
+    "Stop": [
+      "runtime/saga_compensator.py",
+      "memory/quarantine_manager.py"
+    ]
+  }
+}
