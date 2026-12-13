@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Vouchhelm — Unified Workspace (Verifiable Agent OS v7)</title>
+  <title>Vouchhelm — Unified Builder Workspace (v7)</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -21,35 +21,67 @@
       </div>
 
       <div class="rail-section">
-        <p class="rail-heading">WORKSPACE SURFACES</p>
-        <button type="button" class="rail-item is-active" data-view="portal" title="Ctrl+1">
-          <span>Customer Portal</span>
-          <kbd>Ctrl+1</kbd>
+        <p class="rail-heading">WORKBENCH &amp; SURFACES</p>
+        <button type="button" class="rail-item is-active" data-mode="surface" data-view="portal">
+          <span>Team Assistant (/portal)</span>
+          <kbd class="kbd-shortcut" data-win="Ctrl+1" data-mac="⌘1">Ctrl+1</kbd>
         </button>
-        <button type="button" class="rail-item" data-view="console" title="Ctrl+2">
-          <span>Operator Console</span>
-          <kbd>Ctrl+2</kbd>
+        <button type="button" class="rail-item" data-mode="surface" data-view="console">
+          <span>Operations Console (/admin)</span>
+          <kbd class="kbd-shortcut" data-win="Ctrl+2" data-mac="⌘2">Ctrl+2</kbd>
         </button>
-        <button type="button" class="rail-item" data-view="landing" title="Ctrl+3">
-          <span>Architecture</span>
-          <kbd>Ctrl+3</kbd>
+        <button type="button" class="rail-item" data-mode="surface" data-view="landing">
+          <span>Product Tour (/)</span>
+          <kbd class="kbd-shortcut" data-win="Ctrl+3" data-mac="⌘3">Ctrl+3</kbd>
+        </button>
+        <button type="button" class="rail-item" data-mode="files">
+          <span>Open File &amp; LSP</span>
+          <kbd class="kbd-shortcut" data-win="Ctrl+I" data-mac="⌘I">Ctrl+I</kbd>
+        </button>
+        <button type="button" class="rail-item" data-mode="reviews">
+          <span>Reviews &amp; Diffs</span>
+          <kbd>DIFF</kbd>
+        </button>
+        <button type="button" class="rail-item" data-mode="terminal">
+          <span>Terminal Sandbox</span>
+          <kbd class="kbd-shortcut" data-win="Ctrl+`" data-mac="⌘`">Ctrl+`</kbd>
+        </button>
+        <button type="button" class="rail-item" data-mode="browser">
+          <span>Built-in Browser</span>
+          <kbd>WEB</kbd>
+        </button>
+        <button type="button" class="rail-item" data-mode="mcps">
+          <span>Plugins &amp; MCP Auth</span>
+          <kbd>MCP</kbd>
+        </button>
+        <button type="button" class="rail-item" data-mode="tech">
+          <span>Technology Stack</span>
+          <kbd>7P</kbd>
         </button>
       </div>
 
       <div class="rail-section">
         <div class="rail-row-head">
+          <p class="rail-heading">CONNECTED SESSIONS</p>
+          <span class="mono-mini" id="active-session-badge">win11</span>
+        </div>
+        <select id="session-select" class="rail-select" aria-label="Select connected device or compute session"></select>
+      </div>
+
+      <div class="rail-section">
+        <div class="rail-row-head">
           <p class="rail-heading">COWORKER TABS</p>
-          <button type="button" id="rail-new-tab" class="rail-add-btn" title="New Tab (Ctrl+T)">+ New</button>
+          <button type="button" id="rail-new-tab" class="rail-add-btn" title="New Tab">+ New</button>
         </div>
         <ul id="rail-tab-list" class="rail-tab-list"></ul>
       </div>
 
       <div class="rail-footer">
-        <div class="invariant-chip">IFC: <span>trusted_internal</span></div>
-        <div class="invariant-chip">GATE: <span>&gt;= 0.92 / 50 runs</span></div>
+        <div class="invariant-chip">IFC: <span>CaMeL untrusted_external blocked</span></div>
+        <div class="invariant-chip">OPE: <span>DM + DR + SNIPS (&lt; 3%)</span></div>
         <button type="button" id="btn-open-palette" class="palette-trigger">
           <span>Command Palette</span>
-          <kbd>Ctrl+K</kbd>
+          <kbd class="kbd-shortcut" data-win="Ctrl+K" data-mac="⌘K">Ctrl+K</kbd>
         </button>
       </div>
     </aside>
@@ -61,13 +93,16 @@
             &#9776;
           </button>
           <div id="tab-strip" class="tab-strip" role="tablist" aria-label="Agent workspace tabs"></div>
-          <button type="button" id="btn-new-tab" class="new-tab-btn" title="New Coworker Tab (Ctrl+T / Alt+T)">
-            + <span class="shortcut-hint">Ctrl+T</span>
+          <button type="button" id="btn-new-tab" class="new-tab-btn" title="New Coworker Tab">
+            + <kbd class="shortcut-hint kbd-shortcut" data-win="Ctrl+T" data-mac="⌘T">Ctrl+T</kbd>
           </button>
         </div>
         <div class="topbar-right">
-          <span class="mono-status" id="active-surface-badge">SURFACE: PORTAL</span>
-          <button type="button" id="btn-topbar-palette" class="cmd-btn">Commands <kbd>Ctrl+K</kbd></button>
+          <label class="sr-only" for="model-select">Active Model Alias</label>
+          <select id="model-select" class="topbar-select" aria-label="Select model routing alias"></select>
+          <button type="button" id="btn-os-toggle" class="cmd-btn" title="Switch Windows Ctrl / macOS Cmd shortcuts">OS: Win</button>
+          <button type="button" id="btn-toggle-side" class="cmd-btn">Side Ask <kbd class="kbd-shortcut" data-win="Ctrl+L" data-mac="⌘L">Ctrl+L</kbd></button>
+          <button type="button" id="btn-topbar-palette" class="cmd-btn">Commands <kbd class="kbd-shortcut" data-win="Ctrl+K" data-mac="⌘K">Ctrl+K</kbd></button>
         </div>
       </header>
 
@@ -75,21 +110,134 @@
         <div class="ws-surface-pane" id="ws-surface-pane">
           <div class="tab-context-bar" id="tab-context-bar">
             <div>
-              <span class="context-label">ACTIVE TASK TAB:</span>
+              <span class="context-label">ACTIVE WORKSPACE:</span>
               <strong id="active-tab-title">Q4 Vendor Reconciliation</strong>
             </div>
             <div class="context-pills">
-              <span class="mono-pill" id="active-tab-scopes">scopes: read:ledger, write:drafts</span>
-              <span class="mono-pill" id="active-tab-status">status: ready</span>
+              <span class="mono-pill" id="active-surface-badge">SURFACE: PORTAL</span>
+              <span class="mono-pill" id="active-tab-scopes">apps: QuickBooks, Stripe</span>
+              <span class="mono-pill" id="active-tab-status">session: sess-win11-local</span>
             </div>
           </div>
+
+          <!-- Surface iframe pane -->
           <iframe
             id="surface-frame"
             class="surface-frame"
             src="/portal"
             title="Vouchhelm Active Workspace Surface"
           ></iframe>
+
+          <!-- Open File & LSP pane -->
+          <div id="pane-files" class="workbench-pane" hidden>
+            <div class="wb-split">
+              <div class="wb-list-col">
+                <p class="wb-title">WORKSPACE FILES</p>
+                <ul id="wb-file-list" class="wb-file-list"></ul>
+              </div>
+              <div class="wb-detail-col">
+                <div class="wb-detail-head">
+                  <strong id="wb-file-path">Select a file to inspect</strong>
+                  <span id="wb-file-meta" class="mono-mini">LSP ready</span>
+                </div>
+                <pre id="wb-file-content" class="wb-code-view"></pre>
+              </div>
+            </div>
+          </div>
+
+          <!-- Reviews & Diffs pane -->
+          <div id="pane-reviews" class="workbench-pane" hidden>
+            <div class="wb-detail-head">
+              <strong>Reviews, Staged Diffs &amp; Implementation Plan</strong>
+              <button type="button" id="btn-refresh-reviews" class="cmd-btn">Refresh Git Status</button>
+            </div>
+            <div class="wb-cards-grid">
+              <div class="wb-card">
+                <p class="wb-title">WORKING TREE CHANGES</p>
+                <ul id="wb-diff-list" class="wb-bullet-list"></ul>
+              </div>
+              <div class="wb-card">
+                <p class="wb-title">VERIFIABLE EXECUTION PLAN</p>
+                <ul id="wb-plan-list" class="wb-bullet-list"></ul>
+              </div>
+            </div>
+          </div>
+
+          <!-- Terminal Sandbox pane -->
+          <div id="pane-terminal" class="workbench-pane" hidden>
+            <div class="wb-detail-head">
+              <strong>Allowlisted Sandbox Terminal (<span id="term-session-lbl">sess-win11-local</span>)</strong>
+              <span class="mono-mini">Non-allowlisted shell commands fail deterministically with BLOCKED_BY_POLICY</span>
+            </div>
+            <form id="term-form" class="term-form">
+              <input id="term-input" class="term-input" type="text" value="git status -s" placeholder="Try: git status -s, python --version, adb devices, or rm -rf /">
+              <button type="submit" class="btn-ws-primary">Run in Sandbox</button>
+            </form>
+            <div class="term-presets">
+              <button type="button" class="term-chip" data-cmd="git status -s">git status -s</button>
+              <button type="button" class="term-chip" data-cmd="python --version">python --version</button>
+              <button type="button" class="term-chip" data-cmd="pytest --version">pytest --version</button>
+              <button type="button" class="term-chip" data-cmd="adb devices">adb devices</button>
+              <button type="button" class="term-chip" data-cmd="rm -rf /">Test Policy Block (rm -rf /)</button>
+            </div>
+            <pre id="term-output" class="wb-terminal-out">Ready. Select or enter a sandbox command above.</pre>
+          </div>
+
+          <!-- Built-in Browser pane -->
+          <div id="pane-browser" class="workbench-pane" hidden>
+            <div class="wb-browser-bar">
+              <input id="browser-url-input" class="term-input" type="text" value="/portal" aria-label="Preview URL path">
+              <button type="button" id="browser-go-btn" class="btn-ws-primary">Open</button>
+              <button type="button" class="cmd-btn browser-vp-btn is-active" data-vp="desktop">Desktop</button>
+              <button type="button" class="cmd-btn browser-vp-btn" data-vp="mobile">Mobile 390px</button>
+              <button type="button" class="cmd-btn browser-vp-btn" data-vp="adb">Android ADB</button>
+            </div>
+            <div class="wb-browser-frame-wrap" id="wb-browser-wrap">
+              <iframe id="wb-browser-frame" class="wb-browser-frame" src="/portal" title="Built-in Browser Preview"></iframe>
+            </div>
+          </div>
+
+          <!-- Plugins & MCP Auth pane -->
+          <div id="pane-mcps" class="workbench-pane" hidden>
+            <div class="wb-detail-head">
+              <strong>Available MCP Connectors &amp; OAuth Scope Control</strong>
+              <span class="mono-mini">Customers only see authenticated apps connected to their org</span>
+            </div>
+            <div id="wb-mcp-grid" class="wb-cards-grid"></div>
+          </div>
+
+          <!-- Technology Stack pane -->
+          <div id="pane-tech" class="workbench-pane" hidden>
+            <div class="wb-detail-head">
+              <strong>The Technology Behind Vouchhelm (7-Plane Architecture)</strong>
+              <span class="mono-mini">Antigravity 2.0 + CaMeL IFC + XGrammar + Headroom + Temporal + OPE</span>
+            </div>
+            <div id="wb-tech-grid" class="wb-cards-grid"></div>
+          </div>
         </div>
+
+        <!-- Antigravity Side Question & @Mention Copilot Drawer -->
+        <aside class="ws-side-drawer" id="ws-side-drawer" aria-label="Side assistant chat">
+          <div class="side-head">
+            <strong>Side Assistant (<span id="side-model-label">antigravity-fast</span>)</strong>
+            <button type="button" id="btn-close-side" class="ws-tab-close" aria-label="Close Side Assistant">x</button>
+          </div>
+          <div class="side-chips">
+            <button type="button" class="mention-chip" data-insert="@file ">@file</button>
+            <button type="button" class="mention-chip" data-insert="@mcp ">@mcp</button>
+            <button type="button" class="mention-chip" data-insert="@diff ">@diff</button>
+            <button type="button" class="mention-chip" data-insert="@terminal ">@terminal</button>
+            <button type="button" class="mention-chip" data-insert="/plan ">/plan</button>
+          </div>
+          <div id="side-log" class="side-log">
+            <p class="side-msg is-assistant">Ask about open files, connected MCPs, model routing, or type &lt; 3 words to test the ConfidenceGate clarification prompt.</p>
+          </div>
+          <form id="side-form" class="side-form">
+            <label class="sr-only" for="side-input">Ask a side question</label>
+            <input id="side-input" class="term-input" type="text" placeholder="Ask with @file, @mcp, /plan..." required>
+            <button type="submit" class="btn-ws-primary">Ask</button>
+          </form>
+        </aside>
       </section>
     </div>
   </div>
@@ -99,7 +247,7 @@
       <div class="cmd-input-row">
         <span class="cmd-prefix">&gt;</span>
         <label class="sr-only" for="cmd-input" id="cmd-title">Vouchhelm Workspace Command Palette</label>
-        <input id="cmd-input" class="cmd-input" type="text" placeholder="Type a command or surface (Ctrl+T new tab, portal, admin, wiki)..." autocomplete="off">
+        <input id="cmd-input" class="cmd-input" type="text" placeholder="Type a command, surface, tool, or model..." autocomplete="off">
         <kbd>Esc</kbd>
       </div>
       <ul id="cmd-list" class="cmd-list" role="listbox"></ul>

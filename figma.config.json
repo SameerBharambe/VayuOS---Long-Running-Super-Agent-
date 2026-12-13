@@ -1,4 +1,6 @@
 {
+  "figmaFileUrl": "https://www.figma.com/design/sjaUU18qsKs83Vu1NwHOzQ",
+  "figmaFileKey": "sjaUU18qsKs83Vu1NwHOzQ",
   "codeConnect": {
     "include": [
       "ui/approval_cards/**/*.ts",
@@ -17,7 +19,7 @@
       {
         "name": "UnifiedWorkspaceShell",
         "source": "ui/workspace/index.html",
-        "shortcuts": ["Ctrl+T", "Ctrl+K", "Ctrl+B", "Ctrl+1", "Ctrl+2", "Ctrl+3"]
+        "shortcuts": ["Ctrl+T", "Ctrl+K", "Ctrl+B", "Ctrl+L", "Ctrl+I", "Ctrl+`", "Ctrl+1", "Ctrl+2", "Ctrl+3"]
       },
       {
         "name": "ApprovalCard",

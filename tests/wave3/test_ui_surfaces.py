@@ -15,8 +15,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 UI_ROOT = REPO_ROOT / "ui"
 
 SURFACE_HTML_PATHS: list[tuple[str, str]] = [
-    ("/", "Verifiable Agent OS"),
-    ("/portal", "1-Tap Approval Cards"),
+    ("/", "ADAPTIVE WORKSPACE PREVIEW"),
+    ("/portal", "Waiting for your decision"),
     ("/admin", "5-Card Research Swipe Deck"),
     ("/workspace", "Vouchhelm"),
 ]
@@ -24,7 +24,6 @@ SURFACE_HTML_PATHS: list[tuple[str, str]] = [
 STATIC_ASSET_PATHS: list[str] = [
     "/ui/landing/styles.css",
     "/ui/landing/landing.js",
-    "/ui/landing/plateau3d.js",
     "/ui/customer_portal/portal.css",
     "/ui/customer_portal/portal.js",
     "/ui/operator_console/console.css",
@@ -43,7 +42,6 @@ CSS_ASSET_FILES: list[Path] = [
 
 JS_ASSET_FILES: list[Path] = [
     UI_ROOT / "landing" / "landing.js",
-    UI_ROOT / "landing" / "plateau3d.js",
     UI_ROOT / "customer_portal" / "portal.js",
     UI_ROOT / "operator_console" / "console.js",
     UI_ROOT / "workspace" / "workspace.js",
@@ -129,7 +127,10 @@ def test_surface_contracts_wired_to_gateway_and_observability() -> None:
     console_html = (UI_ROOT / "operator_console" / "index.html").read_text(encoding="utf-8")
     console_js = (UI_ROOT / "operator_console" / "console.js").read_text(encoding="utf-8")
 
-    assert "80% ASD-STE100" in portal_html
+    assert "TOCTOU" not in portal_html
+    assert "ASD-STE100" not in portal_html
+    assert "acme-finance" in portal_html
+    assert "nova-engineering" in portal_html
     assert "/approvals/request" in portal_js
     assert "/approvals/decide" in portal_js
 
@@ -250,8 +251,8 @@ def test_ui_mounts_cleanly_alongside_hitl_server() -> None:
     assert swipe_res.json()["action"] == "approved"
 
 
-def test_figma_tokens_code_connect_and_mcp_and_plateau() -> None:
-    """Verify Figma Design Tokens, Code Connect config, .mcp.json, and Three.js plateau."""
+def test_figma_config_and_interactive_workspace_apis() -> None:
+    """Verify Figma config, interactive workflow showcase, and Antigravity workspace APIs."""
     import json
 
     tokens = json.loads((UI_ROOT / "figma.tokens.json").read_text(encoding="utf-8"))
@@ -260,6 +261,7 @@ def test_figma_tokens_code_connect_and_mcp_and_plateau() -> None:
     assert tokens["color"]["teal-precision"]["$value"] == "#0E7490"
 
     figma_cfg = json.loads((REPO_ROOT / "figma.config.json").read_text(encoding="utf-8"))
+    assert figma_cfg["figmaFileKey"] == "sjaUU18qsKs83Vu1NwHOzQ"
     assert figma_cfg["codeConnect"]["label"] == "Vouchhelm UI (v7)"
     assert len(figma_cfg["codeConnect"]["components"]) == 4
 
@@ -267,5 +269,47 @@ def test_figma_tokens_code_connect_and_mcp_and_plateau() -> None:
     assert mcp_cfg["mcpServers"]["figma"]["url"] == "https://mcp.figma.com/mcp"
 
     landing_html = (UI_ROOT / "landing" / "index.html").read_text(encoding="utf-8")
-    assert "plateau-canvas" in landing_html
-    assert "plateau3d.js" in landing_html
+    assert "interactive-workflow-stage" in landing_html
+    assert "plateau-canvas" not in landing_html
+
+    client = _client()
+    state_res = client.get("/workspace/state")
+    assert state_res.status_code == 200
+    state_data = state_res.json()
+    assert len(state_data["sessions"]) >= 4
+    assert len(state_data["technology"]) == 7
+    assert any(m["alias"] == "antigravity-fast" for m in state_data["models"])
+
+    auth_res = client.post(
+        "/workspace/mcps/auth",
+        json={"mcp_id": "netlify", "action": "connect", "access_level": "action_scoped"},
+    )
+    assert auth_res.status_code == 200
+    assert auth_res.json()["mcp"]["authenticated"] is True
+
+    files_res = client.get("/workspace/files")
+    assert files_res.status_code == 200
+    assert "figma.config.json" in files_res.json()["files"]
+
+    bad_read = client.get("/workspace/file/read", params={"path": "../../secret.txt"})
+    assert bad_read.status_code == 403
+
+    good_read = client.get("/workspace/file/read", params={"path": "figma.config.json"})
+    assert good_read.status_code == 200
+    assert "Vouchhelm UI" in good_read.json()["content"]
+
+    blocked_term = client.post("/workspace/terminal/exec", json={"command": "rm -rf /"})
+    assert blocked_term.status_code == 200
+    assert blocked_term.json()["status"] == "blocked_by_policy"
+    assert blocked_term.json()["exit_code"] == 126
+
+    safe_term = client.post("/workspace/terminal/exec", json={"command": "python --version"})
+    assert safe_term.status_code == 200
+    assert safe_term.json()["status"] == "ok"
+
+    side_res = client.post(
+        "/workspace/side/ask",
+        json={"question": "@mcp verify current deployment state", "active_model": "antigravity-fast"},
+    )
+    assert side_res.status_code == 200
+    assert side_res.json()["confidence"] >= 0.90

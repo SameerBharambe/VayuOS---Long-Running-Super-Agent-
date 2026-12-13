@@ -344,6 +344,242 @@ html, body {
   background: var(--bg);
 }
 
+.ws-content-wrap {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.ws-surface-pane {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+
+.rail-select, .topbar-select {
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  width: 100%;
+}
+
+.topbar-select {
+  width: auto;
+  max-width: 240px;
+}
+
+.mono-mini {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  color: var(--slate);
+}
+
+.workbench-pane {
+  flex: 1;
+  overflow: auto;
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.workbench-pane[hidden], .surface-frame[hidden] {
+  display: none;
+}
+
+.wb-split {
+  display: grid;
+  grid-template-columns: 260px 1fr;
+  gap: 14px;
+  flex: 1;
+  min-height: 360px;
+}
+
+.wb-list-col, .wb-detail-col, .wb-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px;
+}
+
+.wb-title {
+  margin: 0 0 8px;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  color: var(--slate);
+}
+
+.wb-file-list, .wb-bullet-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.wb-file-btn {
+  width: 100%;
+  text-align: left;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.wb-file-btn.is-active, .wb-file-btn:hover {
+  background: var(--surface-muted);
+  color: var(--teal);
+}
+
+.wb-detail-head, .wb-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.wb-code-view, .wb-terminal-out {
+  margin: 0;
+  padding: 12px;
+  border-radius: 6px;
+  background: #191D22;
+  color: #F6F4EF;
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  line-height: 1.5;
+  overflow: auto;
+  max-height: 460px;
+}
+
+.wb-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 12px;
+}
+
+.wb-sub {
+  margin: 4px 0 8px;
+  font-size: 0.84rem;
+  color: var(--slate);
+}
+
+.term-form, .wb-browser-bar, .side-form {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.term-input {
+  flex: 1;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.btn-ws-primary {
+  padding: 8px 14px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--teal);
+  color: #ffffff;
+  font-size: 0.8rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.term-presets, .side-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.term-chip, .mention-chip {
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  cursor: pointer;
+}
+
+.wb-browser-frame-wrap {
+  flex: 1;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.wb-browser-frame-wrap[data-viewport="mobile"], .wb-browser-frame-wrap[data-viewport="adb"] {
+  max-width: 390px;
+  margin: 0 auto;
+}
+
+.wb-browser-frame {
+  width: 100%;
+  height: 480px;
+  border: 0;
+}
+
+.ws-side-drawer {
+  width: 320px;
+  border-left: 1px solid var(--border);
+  background: var(--surface-muted);
+  display: flex;
+  flex-direction: column;
+  padding: 12px;
+  gap: 10px;
+}
+
+.ws-side-drawer[hidden] {
+  display: none;
+}
+
+.side-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.side-log {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.side-msg {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-size: 0.82rem;
+  line-height: 1.45;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.side-msg.is-user {
+  background: #e2f1f6;
+  border-color: var(--teal);
+}
+
 .cmd-backdrop {
   position: fixed;
   inset: 0;

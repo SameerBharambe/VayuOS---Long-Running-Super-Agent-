@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Vouchhelm Portal — Verifiable Agent OS v7</title>
+  <title>Vouchhelm — Assistant Workspace</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -13,14 +13,21 @@
   <header class="portal-header">
     <div class="portal-shell header-row">
       <div class="header-left">
-        <a href="/" class="workspace-brand">VOUCHHELM // PORTAL</a>
-        <span class="session-chip">tenant-acme :: sess-07</span>
+        <a href="/" class="workspace-brand">Vouchhelm</a>
+        <div class="org-switcher">
+          <label class="sr-only" for="org-select">Organization workspace</label>
+          <select id="org-select" class="org-select" aria-label="Switch organization workspace">
+            <option value="acme-finance">Acme Ledger · Finance</option>
+            <option value="nova-engineering">Nova Cloud · Engineering</option>
+            <option value="beacon-ops">Beacon Studio · Operations</option>
+          </select>
+        </div>
       </div>
-      <nav class="portal-nav" aria-label="Surface navigation">
-        <a href="/workspace">Workspace (Ctrl+T)</a>
-        <a href="/">Architecture</a>
-        <a href="/portal" class="is-current" aria-current="page">Customer Portal</a>
-        <a href="/admin">Operator Console</a>
+      <nav class="portal-nav" aria-label="Workspace navigation">
+        <a href="/workspace">Builder Workspace</a>
+        <a href="/">Overview</a>
+        <a href="/portal" class="is-current" aria-current="page">Team Assistant</a>
+        <a href="/admin">Operations Console</a>
       </nav>
     </div>
   </header>
@@ -29,33 +36,30 @@
     <section class="goal-panel" aria-labelledby="goal-heading">
       <div class="panel-header">
         <div>
-          <p class="eyebrow">COWORKER EXECUTION INTENT</p>
-          <h1 id="goal-heading" class="portal-title">Stage a scoped coworker run.</h1>
+          <p class="eyebrow" id="org-usecase-label">FINANCE &amp; VENDOR PAYMENTS</p>
+          <h1 id="goal-heading" class="portal-title">Review vendor invoices and calm payment drafts.</h1>
         </div>
-        <span class="ste-badge">80% ASD-STE100 SUMMARY</span>
+        <span class="ste-badge" id="trust-pill">Protected &amp; Reversible</span>
       </div>
 
       <form id="goal-form" class="goal-form">
-        <label class="sr-only" for="goal-input">Single-sentence coworker goal</label>
+        <label class="sr-only" for="goal-input">Describe what you need help with</label>
         <input
           id="goal-input"
           class="goal-input"
           type="text"
           maxlength="220"
-          value="Reconcile Q4 vendor ledger entries and stage one draft payout batch for human review."
-          placeholder="Describe one coworker task in a single sentence..."
+          value="Prepare this week's unpaid vendor bills for review without sending payments."
+          placeholder="Ask your assistant to prepare a draft or check records..."
           required
         >
-        <button type="submit" class="btn-stage">Stage Approval Card</button>
+        <button type="submit" class="btn-stage">Prepare Plan</button>
       </form>
 
-      <div class="scope-bar" role="group" aria-label="1-click OAuth least-privilege scopes">
-        <span class="scope-label">OAuth Scopes:</span>
-        <button type="button" class="scope-pill is-selected" data-scope="read:ledger" aria-pressed="true">read:ledger</button>
-        <button type="button" class="scope-pill is-selected" data-scope="write:drafts" aria-pressed="true">write:drafts</button>
-        <button type="button" class="scope-pill" data-scope="exec:sandbox" aria-pressed="false">exec:sandbox</button>
-        <button type="button" class="scope-pill" data-scope="hitl:remittance" aria-pressed="false">hitl:remittance</button>
-        <span class="scope-summary" id="scope-summary">Active mask: read:ledger, write:drafts</span>
+      <div class="scope-bar" aria-label="Connected tools for this team">
+        <span class="scope-label">Connected apps for <strong id="org-apps-owner">Acme Ledger</strong>:</span>
+        <div id="org-connected-apps" class="connected-apps-list"></div>
+        <a href="/workspace#mcps" class="scope-summary">Manage connections &rarr;</a>
       </div>
     </section>
 
@@ -63,10 +67,10 @@
       <section class="approvals-column" aria-labelledby="approvals-heading">
         <div class="section-head">
           <div>
-            <p class="eyebrow">ANTI-TOCTOU HITL QUEUE</p>
-            <h2 id="approvals-heading" class="section-title">1-Tap Approval Cards</h2>
+            <p class="eyebrow">CLEAR PREVIEW BEFORE ACTION</p>
+            <h2 id="approvals-heading" class="section-title">Waiting for your decision</h2>
           </div>
-          <span class="queue-count" id="pending-count">2 pending</span>
+          <span class="queue-count" id="pending-count">1 waiting</span>
         </div>
 
         <div id="approval-cards" class="approval-list" aria-live="polite"></div>
@@ -75,10 +79,10 @@
       <aside class="outcomes-column" aria-labelledby="outcomes-heading">
         <div class="section-head">
           <div>
-            <p class="eyebrow">DETERMINISTIC LEDGER</p>
-            <h2 id="outcomes-heading" class="section-title">Verified Outcome Feed</h2>
+            <p class="eyebrow">RECENT ACTIVITY</p>
+            <h2 id="outcomes-heading" class="section-title">Completed &amp; Undoable</h2>
           </div>
-          <span class="mono-meta" id="outcome-count">2 verified</span>
+          <span class="mono-meta" id="outcome-count">2 completed</span>
         </div>
 
         <ol id="outcome-feed" class="outcome-feed" aria-live="polite"></ol>
