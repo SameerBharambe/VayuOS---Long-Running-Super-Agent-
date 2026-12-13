@@ -1,4 +1,4 @@
-# Vouchhelm Autonomous Verification & Optimization Loop (`program.md`)
+# VayuOS Autonomous Verification & Optimization Loop (`program.md`)
 
 Inspired by Andrej Karpathy's `autoresearch` keep-or-reset discipline combined with Google Antigravity's gated artifact and browser verification loop.
 

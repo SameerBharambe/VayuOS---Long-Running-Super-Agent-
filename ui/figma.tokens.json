@@ -1,7 +1,7 @@
 {
   "$schema": "https://tr.designtokens.org/format/",
   "brand": {
-    "name": { "$value": "Vouchhelm", "$type": "string" },
+    "name": { "$value": "VayuOS", "$type": "string" },
     "subtitle": { "$value": "Verifiable Agent OS v7", "$type": "string" }
   },
   "color": {

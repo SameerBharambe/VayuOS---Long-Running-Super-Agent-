@@ -1,17 +1,17 @@
-# Vouchhelm Master Product Creation & End-to-End Test Prompt
+# VayuOS Master Product Creation & End-to-End Test Prompt
 
-Copy and paste this single master prompt into **Antigravity** whenever you want to create, extend, and end-to-end verify a new vertical workflow, client organization workspace, or product surface inside **Vouchhelm (`Verifiable Agent OS v7`)**.
+Copy and paste this single master prompt into **Antigravity** whenever you want to create, extend, and end-to-end verify a new vertical workflow, client organization workspace, or product surface inside **VayuOS (`Verifiable Agent OS v7`)**.
 
 ---
 
 ```markdown
 # GOAL
-Build and end-to-end verify a new production capability inside Vouchhelm (`verifiable-long-running-agent`):
+Build and end-to-end verify a new production capability inside VayuOS (`verifiable-long-running-agent`):
 > **[INSERT 1-SENTENCE PRODUCT OR ORG WORKFLOW REQUEST HERE — e.g., "Add an onboarding & invoice verification assistant for Acme Legal using ONLY Google Drive and Stripe Drafts."]**
 
 # CONTEXT & HARD ARCHITECTURAL INVARIANTS
 - **Repository Root:** `C:\Users\Admin\.gemini\antigravity\scratch\verifiable-long-running-agent`
-- **Brand & Tokens:** Follow `ui/brand.json` (`Vouchhelm`) and `ui/figma.tokens.json` (`#F6F4EF` alabaster, `#FFFFFF` paper, `#141619` obsidian, `#525B66` slate, `#0E7490` teal, `#B45309` amber; `Instrument Serif`, `IBM Plex Sans`, `JetBrains Mono`). **ZERO** purple gradients or AI-slop cards/fake testimonials.
+- **Brand & Tokens:** Follow `ui/brand.json` (`VayuOS`) and `ui/figma.tokens.json` (`#F6F4EF` alabaster, `#FFFFFF` paper, `#141619` obsidian, `#525B66` slate, `#0E7490` teal, `#B45309` amber; `Instrument Serif`, `IBM Plex Sans`, `JetBrains Mono`). **ZERO** purple gradients or AI-slop cards/fake testimonials.
 - **Strict Separation of Audiences:**
   1. `/portal` (**Customer Portal**): **ZERO internal jargon** (`TOCTOU`, `ASD-STE100`, `nonce`, `CaMeL`, `OPE` must NEVER appear in customer-facing text). Show **ONLY** connectors authenticated for the selected organization (never show Slack, GitHub, etc. to orgs that did not enable them). Every decision must include a plain **Before / Planned Change** diff, plain *"Why we prepared this"* reasoning, tiered choices (`Approve once`, `Always allow drafts`, `Decline`), and 1-click `Undo`.
   2. `/workspace` (**Builder Workspace**): Interactive Antigravity workbench (`Open File & LSP`, `Reviews & Diffs`, allowlisted `Terminal Sandbox`, `Built-in Browser`, `Plugins & MCP Auth` with OAuth scope toggles, `Side Assistant` `@file`/`@mcp`/`/plan`, `Win Ctrl` ↔ `macOS ⌘` keymap, live model switcher).

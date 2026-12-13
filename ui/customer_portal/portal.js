@@ -120,7 +120,7 @@
           id: "out-eng-2",
           app: "Figma",
           status: "completed",
-          summary: "Synced button spacing tokens from Vouchhelm Foundations.",
+          summary: "Synced button spacing tokens from VayuOS Foundations.",
           time: "2h ago",
           undone: false,
           fresh: false,

@@ -11,9 +11,9 @@
     ],
     "exclude": ["**/node_modules/**", "**/.venv/**"],
     "parser": "html",
-    "label": "Vouchhelm UI (v7)",
+    "label": "VayuOS UI (v7)",
     "importPaths": {
-      "ui/approval_cards/card_types.ts": "@vouchhelm/approval-cards"
+      "ui/approval_cards/card_types.ts": "@vayuos/approval-cards"
     },
     "components": [
       {

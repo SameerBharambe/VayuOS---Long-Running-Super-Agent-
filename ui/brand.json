@@ -1,8 +1,8 @@
 {
-  "name": "Vouchhelm",
-  "subtitle": "Verifiable Agent OS",
+  "name": "VayuOS",
+  "subtitle": "Verifiable Agent Orchestrator",
   "version": "v7",
-  "tagline": "Quietly bounded autonomy, vouched before execution.",
+  "tagline": "VayuOS: verified autonomous orchestration held to proof.",
   "shortcuts": {
     "new_tab": "Ctrl+T",
     "command_palette": "Ctrl+K",

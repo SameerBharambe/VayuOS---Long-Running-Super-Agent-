@@ -9,6 +9,7 @@ from typing import Any
 from fastapi import FastAPI
 
 from gateway.a2a_server import create_a2a_app
+from gateway.api_v1 import create_api_v1_router
 from gateway.hitl_server import SignalDispatcher, create_hitl_app
 from ingest.backpressure_queue import BackpressureQueue
 from ingest.webhook_gateway import WebhookSecrets, create_ingest_router
@@ -46,6 +47,7 @@ def create_os_app(
     a2a_app = create_a2a_app(enable_x402=enable_x402)
     app.include_router(a2a_app.router)
     app.state.agent_card = a2a_app.state.agent_card
+    app.include_router(create_api_v1_router())
 
     mount_ui_on_app(
         app,

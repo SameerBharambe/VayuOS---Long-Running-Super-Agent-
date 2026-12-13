@@ -18,7 +18,7 @@ SURFACE_HTML_PATHS: list[tuple[str, str]] = [
     ("/", "ADAPTIVE WORKSPACE PREVIEW"),
     ("/portal", "Waiting for your decision"),
     ("/admin", "5-Card Research Swipe Deck"),
-    ("/workspace", "Vouchhelm"),
+    ("/workspace", "VayuOS"),
 ]
 
 STATIC_ASSET_PATHS: list[str] = [
@@ -209,7 +209,7 @@ def test_ui_mounts_cleanly_alongside_hitl_server() -> None:
     assert client.get("/workspace").status_code == 200
     brand = client.get("/ui/brand.json")
     assert brand.status_code == 200
-    assert brand.json()["name"] == "Vouchhelm"
+    assert brand.json()["name"] == "VayuOS"
 
     ws_js = (UI_ROOT / "workspace" / "workspace.js").read_text(encoding="utf-8")
     assert 'key === "t"' in ws_js
@@ -256,13 +256,13 @@ def test_figma_config_and_interactive_workspace_apis() -> None:
     import json
 
     tokens = json.loads((UI_ROOT / "figma.tokens.json").read_text(encoding="utf-8"))
-    assert tokens["brand"]["name"]["$value"] == "Vouchhelm"
+    assert tokens["brand"]["name"]["$value"] == "VayuOS"
     assert tokens["color"]["bg-alabaster"]["$value"] == "#F6F4EF"
     assert tokens["color"]["teal-precision"]["$value"] == "#0E7490"
 
     figma_cfg = json.loads((REPO_ROOT / "figma.config.json").read_text(encoding="utf-8"))
     assert figma_cfg["figmaFileKey"] == "sjaUU18qsKs83Vu1NwHOzQ"
-    assert figma_cfg["codeConnect"]["label"] == "Vouchhelm UI (v7)"
+    assert figma_cfg["codeConnect"]["label"] == "VayuOS UI (v7)"
     assert len(figma_cfg["codeConnect"]["components"]) == 4
 
     mcp_cfg = json.loads((REPO_ROOT / ".mcp.json").read_text(encoding="utf-8"))
@@ -310,7 +310,7 @@ def test_figma_config_and_interactive_workspace_apis() -> None:
 
     good_read = client.get("/workspace/file/read", params={"path": "figma.config.json"})
     assert good_read.status_code == 200
-    assert "Vouchhelm UI" in good_read.json()["content"]
+    assert "VayuOS UI" in good_read.json()["content"]
 
     blocked_term = client.post("/workspace/terminal/exec", json={"command": "rm -rf /"})
     assert blocked_term.status_code == 200

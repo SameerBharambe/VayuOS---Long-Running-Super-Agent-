@@ -1,4 +1,4 @@
-# Vouchhelm Knowledge Index
+# VayuOS Knowledge Index
 
 Compiled using the Karpathy LLM Wiki pipeline (`80% ASD-STE100` active voice).
 
