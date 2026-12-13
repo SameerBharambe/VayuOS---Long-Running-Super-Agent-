@@ -127,6 +127,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_oss.add_argument("--dataset", default=None, help="Optional local HuggingFace/JSONL dataset slice path")
     p_oss.add_argument("--json", action="store_true", dest="as_json")
 
+    p_export = sub.add_parser(
+        "export-client",
+        help="Bundle standalone single-file VayuOS-Client.html with zero backend code or keys",
+    )
+    p_export.add_argument(
+        "--output",
+        default="dist/VayuOS-Client.html",
+        help="Output HTML file path to send to a client",
+    )
+    p_export.add_argument(
+        "--server-url",
+        default="",
+        help="Optional public HTTPS backend URL (leave empty for standalone offline mode)",
+    )
+
     args = parser.parse_args(list(argv) if argv is not None else None)
 
     if args.command == "doctor":
@@ -161,6 +176,16 @@ def main(argv: Sequence[str] | None = None) -> int:
                     f"Bare={row.bare_baseline_score} | VayuOS={row.vayuos_harness_score} | {row.delta_summary}"
                 )
             print(f"Note: {oss_report.live_model_note}")
+        return 0
+
+    if args.command == "export-client":
+        from gateway.client_exporter import export_client_portal_html
+
+        written = export_client_portal_html(
+            Path(args.output),
+            server_url=args.server_url,
+        )
+        print(f"Exported standalone client file (zero secrets/code): {written}")
         return 0
 
     if args.command == "start":

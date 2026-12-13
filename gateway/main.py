@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from gateway.a2a_server import create_a2a_app
 from gateway.api_v1 import create_api_v1_router
@@ -49,6 +50,16 @@ def create_os_app(
     app.include_router(a2a_app.router)
     app.state.agent_card = a2a_app.state.agent_card
     app.include_router(create_api_v1_router(signing_secret=resolved_secret))
+    if (
+        os.environ.get("VAYUOS_CLIENT_ONLY", "").strip() == "1"
+        or os.environ.get("VAYUOS_ALLOW_EXPORTED_CLIENT", "").strip() == "1"
+    ):
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=["*"],
+            allow_methods=["GET", "POST", "OPTIONS"],
+            allow_headers=["Content-Type"],
+        )
     install_invite_middleware(app, signing_secret=resolved_secret)
 
     mount_ui_on_app(

@@ -6,6 +6,24 @@
   }
 
   const THEME_STORAGE_KEY = "vayu-theme";
+  const SERVER_BASE =
+    typeof window.__VAYUOS_SERVER_URL__ === "string"
+      ? window.__VAYUOS_SERVER_URL__.replace(/\/+$/, "")
+      : "";
+  const STANDALONE_FILE_MODE = window.location.protocol === "file:" && !SERVER_BASE;
+  const apiUrl = (path) => `${SERVER_BASE}${path}`;
+
+  const LOCAL_OFFLINE_APPS = [
+    { id: "project-files", name: "Project Files & Sandbox", category: "Built-in Free ($0)", permission_label: "Draft & test code locally ($0)", connected: true, auto_builtin: true },
+    { id: "local-data", name: "Local Data & CSV Engine", category: "Built-in Free ($0)", permission_label: "Analyze CSV/JSON locally ($0)", connected: true, auto_builtin: true },
+    { id: "web-docs", name: "Public Web & Docs Reader", category: "Built-in Free ($0)", permission_label: "Read public docs free ($0)", connected: true, auto_builtin: true },
+    { id: "browser-preview", name: "Local Browser Preview", category: "Built-in Free ($0)", permission_label: "Verify UI layout locally ($0)", connected: true, auto_builtin: true },
+    { id: "gmail", name: "Gmail", category: "Your Free Account ($0)", permission_label: "Read & draft only", connected: false, auto_builtin: false },
+    { id: "google-drive", name: "Google Drive & Docs", category: "Your Free Account ($0)", permission_label: "Read & organize drafts", connected: false, auto_builtin: false },
+    { id: "github", name: "GitHub", category: "Your Free Account ($0)", permission_label: "Draft updates only", connected: false, auto_builtin: false },
+    { id: "calendar", name: "Google Calendar", category: "Your Free Account ($0)", permission_label: "Read & propose times", connected: false, auto_builtin: false },
+  ];
+
   const reducedMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
   const darkSchemeQuery = window.matchMedia("(prefers-color-scheme: dark)");
 
@@ -164,25 +182,31 @@
   }
 
   async function toggleAppConnection(appId, shouldConnect) {
-    try {
-      const res = await fetch("/portal/apps/connect", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          app_id: appId,
-          connected: shouldConnect,
-        }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (Array.isArray(data.apps)) {
-          state.apps = data.apps;
-        }
-      }
-    } catch (_err) {
+    if (STANDALONE_FILE_MODE) {
       state.apps = state.apps.map((app) =>
         app.id === appId ? { ...app, connected: shouldConnect } : app
       );
+    } else {
+      try {
+        const res = await fetch(apiUrl("/portal/apps/connect"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            app_id: appId,
+            connected: shouldConnect,
+          }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data.apps)) {
+            state.apps = data.apps;
+          }
+        }
+      } catch (_err) {
+        state.apps = state.apps.map((app) =>
+          app.id === appId ? { ...app, connected: shouldConnect } : app
+        );
+      }
     }
 
     const nowConnectedIds = new Set(getConnectedApps().map((a) => a.id));
@@ -198,8 +222,14 @@
   }
 
   async function loadPortalApps() {
+    if (STANDALONE_FILE_MODE) {
+      state.apps = LOCAL_OFFLINE_APPS.map((a) => ({ ...a }));
+      updateConnectedCount();
+      renderAppsModal();
+      return;
+    }
     try {
-      const res = await fetch("/portal/apps");
+      const res = await fetch(apiUrl("/portal/apps"));
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data.apps)) {
@@ -214,8 +244,9 @@
   }
 
   async function checkInvitedScope() {
+    if (STANDALONE_FILE_MODE) return;
     try {
-      const res = await fetch("/org/profiles");
+      const res = await fetch(apiUrl("/org/profiles"));
       if (!res.ok) return;
       const data = await res.json();
       if (data.locked_org_id) {
@@ -230,9 +261,9 @@
   }
 
   async function ensureRegistered(card) {
-    if (card.registered) return;
+    if (card.registered || STANDALONE_FILE_MODE) return;
     try {
-      const res = await fetch("/approvals/request", {
+      const res = await fetch(apiUrl("/approvals/request"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -264,20 +295,22 @@
     await ensureRegistered(card);
 
     let syncedRemote = false;
-    try {
-      const res = await fetch("/approvals/decide", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          request_id: card.request_id,
-          approved,
-          decided_by: state.tenantId,
-          reason: decisionMode,
-        }),
-      });
-      syncedRemote = res.ok;
-    } catch (_err) {
-      syncedRemote = false;
+    if (!STANDALONE_FILE_MODE) {
+      try {
+        const res = await fetch(apiUrl("/approvals/decide"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            request_id: card.request_id,
+            approved,
+            decided_by: state.tenantId,
+            reason: decisionMode,
+          }),
+        });
+        syncedRemote = res.ok;
+      } catch (_err) {
+        syncedRemote = false;
+      }
     }
 
     card.status = approved ? "approved" : "rejected";
@@ -381,7 +414,39 @@
     }
 
     try {
-      const res = await fetch("/portal/plan", {
+      if (STANDALONE_FILE_MODE) {
+        const words = cleanGoal.split(/\s+/).filter(Boolean);
+        if (words.length < 4 && !clarificationText) {
+          renderClarification(
+            {
+              message: "A quick detail will help build a safe, accurate plan for you.",
+              clarifying_questions: [
+                {
+                  id: "scope",
+                  question: "What kind of task or project should VayuOS help with?",
+                  quick_answers: [
+                    "Build or update a software or web project",
+                    "Organize research, notes, or spreadsheet data",
+                    "Summarize unread messages & draft replies",
+                  ],
+                },
+                {
+                  id: "delivery",
+                  question: "How should we handle changes once the draft is ready?",
+                  quick_answers: [
+                    "Create a private draft for my review first",
+                    "Read & summarize only without editing anything",
+                  ],
+                },
+              ],
+            },
+            cleanGoal
+          );
+          return;
+        }
+        throw new Error("standalone-local-plan");
+      }
+      const res = await fetch(apiUrl("/portal/plan"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

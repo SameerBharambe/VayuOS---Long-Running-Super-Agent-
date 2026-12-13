@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import time
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -127,3 +128,26 @@ def test_client_only_mode_blocks_all_backend_and_operator_routes(
     assert client.get("/workspace/files").status_code == 403
     assert client.get("/api/v1/directory").status_code == 403
     assert client.post("/api/v1/compliance/erase", json={"tenant_id": "x"}).status_code == 403
+
+
+def test_export_standalone_client_html_has_zero_backend_code_or_secrets(tmp_path: Path) -> None:
+    """Verify `vayuos export-client` writes 1 portable HTML file with zero secrets or dev routes."""
+    out_file = tmp_path / "VayuOS-Client.html"
+    rc = cli_main(
+        [
+            "export-client",
+            "--output",
+            str(out_file),
+            "--server-url",
+            "https://portal.example.com",
+        ]
+    )
+    assert rc == 0
+    assert out_file.is_file()
+    content = out_file.read_text(encoding="utf-8")
+    assert "What would you like to do?" in content
+    assert 'data-theme="dark"' in content
+    assert "https://portal.example.com" in content
+    assert "/ui/customer_portal/portal.js" not in content
+    for forbidden in ("/workspace", "/admin", "GROQ_API_KEY", "gsk_", "PolicyEngine"):
+        assert forbidden not in content
