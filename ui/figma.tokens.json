@@ -1,0 +1,27 @@
+{
+  "$schema": "https://tr.designtokens.org/format/",
+  "brand": {
+    "name": { "$value": "Vouchhelm", "$type": "string" },
+    "subtitle": { "$value": "Verifiable Agent OS v7", "$type": "string" }
+  },
+  "color": {
+    "bg-alabaster": { "$value": "#F6F4EF", "$type": "color" },
+    "surface-paper": { "$value": "#FFFFFF", "$type": "color" },
+    "surface-muted": { "$value": "#EFECE5", "$type": "color" },
+    "ink-obsidian": { "$value": "#141619", "$type": "color" },
+    "slate-muted": { "$value": "#525B66", "$type": "color" },
+    "teal-precision": { "$value": "#0E7490", "$type": "color" },
+    "amber-alert": { "$value": "#B45309", "$type": "color" },
+    "border-stone": { "$value": "#DCD7CC", "$type": "color" }
+  },
+  "typography": {
+    "font-display": { "$value": "Instrument Serif", "$type": "fontFamily" },
+    "font-body": { "$value": "IBM Plex Sans", "$type": "fontFamily" },
+    "font-mono": { "$value": "JetBrains Mono", "$type": "fontFamily" }
+  },
+  "breakpoints": {
+    "mobile": { "$value": "390px", "$type": "dimension" },
+    "tablet": { "$value": "640px", "$type": "dimension" },
+    "desktop": { "$value": "1440px", "$type": "dimension" }
+  }
+}

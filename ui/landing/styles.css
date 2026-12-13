@@ -360,6 +360,22 @@ code {
   color: var(--color-slate);
 }
 
+.plateau-card {
+  margin-top: 16px;
+  background-color: var(--surface-card);
+  border: 1px solid var(--hairline);
+  border-radius: 4px;
+  padding: 14px 16px;
+}
+
+.plateau-canvas {
+  display: block;
+  width: 100%;
+  height: 220px;
+  border-radius: 3px;
+  background-color: #EFECE5;
+}
+
 .planes-stack {
   list-style: none;
   margin: 0;

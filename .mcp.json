@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "figma": {
+      "type": "http",
+      "url": "https://mcp.figma.com/mcp",
+      "note": "Official Figma remote MCP server; authenticate via Figma plugin or OAuth in Antigravity."
+    },
+    "vouchhelm-bridge": {
+      "type": "stdio",
+      "command": ".venv/Scripts/python.exe",
+      "args": ["-m", "bridge.mcp_rpc_server"]
+    }
+  }
+}

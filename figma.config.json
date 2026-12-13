@@ -1,0 +1,38 @@
+{
+  "codeConnect": {
+    "include": [
+      "ui/approval_cards/**/*.ts",
+      "ui/landing/**/*",
+      "ui/customer_portal/**/*",
+      "ui/operator_console/**/*",
+      "ui/workspace/**/*"
+    ],
+    "exclude": ["**/node_modules/**", "**/.venv/**"],
+    "parser": "html",
+    "label": "Vouchhelm UI (v7)",
+    "importPaths": {
+      "ui/approval_cards/card_types.ts": "@vouchhelm/approval-cards"
+    },
+    "components": [
+      {
+        "name": "UnifiedWorkspaceShell",
+        "source": "ui/workspace/index.html",
+        "shortcuts": ["Ctrl+T", "Ctrl+K", "Ctrl+B", "Ctrl+1", "Ctrl+2", "Ctrl+3"]
+      },
+      {
+        "name": "ApprovalCard",
+        "source": "ui/customer_portal/index.html",
+        "types": "ui/approval_cards/card_types.ts"
+      },
+      {
+        "name": "RadarSwipeDeck",
+        "source": "ui/operator_console/index.html",
+        "types": "ui/approval_cards/card_types.ts"
+      },
+      {
+        "name": "PlaneInspector",
+        "source": "ui/landing/index.html"
+      }
+    ]
+  }
+}

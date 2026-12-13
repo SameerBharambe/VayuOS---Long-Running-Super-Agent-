@@ -24,6 +24,7 @@ SURFACE_HTML_PATHS: list[tuple[str, str]] = [
 STATIC_ASSET_PATHS: list[str] = [
     "/ui/landing/styles.css",
     "/ui/landing/landing.js",
+    "/ui/landing/plateau3d.js",
     "/ui/customer_portal/portal.css",
     "/ui/customer_portal/portal.js",
     "/ui/operator_console/console.css",
@@ -42,6 +43,7 @@ CSS_ASSET_FILES: list[Path] = [
 
 JS_ASSET_FILES: list[Path] = [
     UI_ROOT / "landing" / "landing.js",
+    UI_ROOT / "landing" / "plateau3d.js",
     UI_ROOT / "customer_portal" / "portal.js",
     UI_ROOT / "operator_console" / "console.js",
     UI_ROOT / "workspace" / "workspace.js",
@@ -246,3 +248,24 @@ def test_ui_mounts_cleanly_alongside_hitl_server() -> None:
     )
     assert swipe_res.status_code == 200
     assert swipe_res.json()["action"] == "approved"
+
+
+def test_figma_tokens_code_connect_and_mcp_and_plateau() -> None:
+    """Verify Figma Design Tokens, Code Connect config, .mcp.json, and Three.js plateau."""
+    import json
+
+    tokens = json.loads((UI_ROOT / "figma.tokens.json").read_text(encoding="utf-8"))
+    assert tokens["brand"]["name"]["$value"] == "Vouchhelm"
+    assert tokens["color"]["bg-alabaster"]["$value"] == "#F6F4EF"
+    assert tokens["color"]["teal-precision"]["$value"] == "#0E7490"
+
+    figma_cfg = json.loads((REPO_ROOT / "figma.config.json").read_text(encoding="utf-8"))
+    assert figma_cfg["codeConnect"]["label"] == "Vouchhelm UI (v7)"
+    assert len(figma_cfg["codeConnect"]["components"]) == 4
+
+    mcp_cfg = json.loads((REPO_ROOT / ".mcp.json").read_text(encoding="utf-8"))
+    assert mcp_cfg["mcpServers"]["figma"]["url"] == "https://mcp.figma.com/mcp"
+
+    landing_html = (UI_ROOT / "landing" / "index.html").read_text(encoding="utf-8")
+    assert "plateau-canvas" in landing_html
+    assert "plateau3d.js" in landing_html
