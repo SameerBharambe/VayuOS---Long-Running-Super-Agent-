@@ -14,25 +14,41 @@
     <div class="portal-shell header-row">
       <div class="header-left">
         <span class="workspace-brand">VayuOS</span>
-        <span class="session-chip" id="portal-session-badge">Free Auto-Tools ($0)</span>
+        <span class="session-chip" id="portal-session-badge">Local Draft Mode ($0)</span>
       </div>
       <div class="header-actions">
+        <button
+          type="button"
+          id="btn-theme-toggle"
+          class="header-btn theme-toggle-btn"
+          aria-pressed="false"
+          aria-label="Switch to dark theme"
+        >
+          <svg class="theme-icon theme-icon-sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"></path>
+          </svg>
+          <svg class="theme-icon theme-icon-moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+          </svg>
+          <span class="theme-toggle-label">Dark</span>
+        </button>
         <button type="button" id="btn-toggle-guide" class="header-btn" aria-expanded="false">
           How it works
         </button>
         <button type="button" id="btn-open-apps" class="header-btn header-btn-primary">
-          Tools (<span id="connected-apps-count">4</span> free)
+          Tools (<span id="connected-apps-count">—</span>)
         </button>
       </div>
     </div>
   </header>
 
   <main class="portal-shell portal-main">
-    <section class="goal-panel goal-panel-clean" aria-labelledby="goal-heading">
+    <section id="goal-panel" class="goal-panel goal-panel-clean" aria-labelledby="goal-heading">
       <div class="panel-header-clean">
         <h1 id="goal-heading" class="portal-title">What would you like to do?</h1>
         <p class="portal-subtitle">
-          Write any project or task in plain words. VayuOS selects free open tools automatically and waits for your approval before making changes.
+          Write any project or task in plain words. VayuOS selects open tools automatically and waits for your sign-off before making changes.
         </p>
       </div>
 
@@ -49,6 +65,8 @@
         >
         <button type="submit" id="btn-create-plan" class="btn-stage">Create Plan</button>
       </form>
+
+      <p id="portal-status" class="portal-status" role="status" aria-live="polite" hidden></p>
 
       <div class="starter-row" aria-label="Example prompts">
         <span class="starter-label">Try:</span>
@@ -75,7 +93,7 @@
           <span class="guide-num">2</span>
           <div>
             <strong>Auto-picked free tools ($0)</strong>
-            <p>VayuOS chooses built-in open tools on its own without paid MCP fees.</p>
+            <p>VayuOS picks built-in open tools automatically with zero extra tool fees.</p>
           </div>
         </div>
         <div class="guide-step">
@@ -103,30 +121,29 @@
             class="goal-input"
             type="text"
             maxlength="360"
-            placeholder="Or type a short detail in your own words..."
+            placeholder="Or type extra details in your own words..."
           >
           <button type="submit" class="btn-stage">Finish Plan</button>
         </form>
       </div>
     </section>
 
-    <div class="workspace-columns">
+    <div id="workspace-columns" class="workspace-columns" data-has-items="false">
       <section class="approvals-column" aria-labelledby="approvals-heading">
         <div class="section-head">
-          <div>
-            <h2 id="approvals-heading" class="section-title">Waiting for your decision</h2>
+          <h2 id="approvals-heading" class="section-title">Waiting for your decision</h2>
+          <div class="section-head-right">
+            <span class="queue-count" id="pending-count">0 waiting</span>
+            <button type="button" id="btn-clear-reviewed" class="btn-link" hidden>Clear reviewed</button>
           </div>
-          <span class="queue-count" id="pending-count">0 waiting</span>
         </div>
 
         <div id="approval-cards" class="approval-list" aria-live="polite"></div>
       </section>
 
-      <aside class="outcomes-column" aria-labelledby="outcomes-heading">
+      <aside id="outcomes-column" class="outcomes-column" aria-labelledby="outcomes-heading">
         <div class="section-head">
-          <div>
-            <h2 id="outcomes-heading" class="section-title">Completed &amp; Undoable</h2>
-          </div>
+          <h2 id="outcomes-heading" class="section-title">Completed &amp; Undoable</h2>
           <span class="mono-meta" id="outcome-count">0 completed</span>
         </div>
 
@@ -140,13 +157,13 @@
     <div class="apps-modal-card">
       <div class="apps-modal-head">
         <div>
-          <p class="eyebrow">AUTO-SELECTED FREE TOOLKIT ($0)</p>
-          <h2 id="apps-modal-title" class="section-title">Built-in tools &amp; your optional accounts</h2>
+          <p class="eyebrow">AUTO-SELECTED TOOLKIT ($0)</p>
+          <h2 id="apps-modal-title" class="section-title">Built-in tools &amp; optional accounts</h2>
         </div>
         <button type="button" id="btn-close-apps" class="header-btn">Done</button>
       </div>
       <p class="modal-note">
-        VayuOS automatically picks $0 open-source tools for your task so you pay zero MCP fees. Optional personal accounts only sync when you allow them.
+        VayuOS automatically picks built-in open-source tools for your task. Optional personal accounts only connect when you allow them.
       </p>
       <div id="apps-modal-list" class="apps-modal-list"></div>
     </div>

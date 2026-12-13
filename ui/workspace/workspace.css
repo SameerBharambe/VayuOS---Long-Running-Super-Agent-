@@ -1,4 +1,5 @@
 :root {
+  color-scheme: light;
   --bg: #F6F4EF;
   --surface: #FFFFFF;
   --surface-muted: #EFECE5;
@@ -6,10 +7,42 @@
   --slate: #525B66;
   --teal: #0E7490;
   --amber: #B45309;
-  --border: #DCD7CC;
+  --border: #807B72;
+  --on-accent: #FFFFFF;
+  --tint-teal: rgba(14, 116, 144, 0.10);
   --font-display: "Instrument Serif", Georgia, serif;
   --font-sans: "IBM Plex Sans", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #0F1215;
+    --surface: #1D242B;
+    --surface-muted: #161B20;
+    --ink: #F2EFE9;
+    --slate: #A6B1BD;
+    --teal: #22D3EE;
+    --amber: #F59E0B;
+    --border: #6B7987;
+    --on-accent: #0F1215;
+    --tint-teal: rgba(34, 211, 238, 0.12);
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0F1215;
+  --surface: #1D242B;
+  --surface-muted: #161B20;
+  --ink: #F2EFE9;
+  --slate: #A6B1BD;
+  --teal: #22D3EE;
+  --amber: #F59E0B;
+  --border: #6B7987;
+  --on-accent: #0F1215;
+  --tint-teal: rgba(34, 211, 238, 0.12);
 }
 
 * { box-sizing: border-box; }
@@ -517,9 +550,9 @@ html, body {
   border: 0;
   border-radius: 6px;
   background: var(--teal);
-  color: #ffffff;
+  color: var(--on-accent);
   font-size: 0.8rem;
-  font-weight: 500;
+  font-weight: 600;
   cursor: pointer;
 }
 
@@ -597,7 +630,7 @@ html, body {
 }
 
 .side-msg.is-user {
-  background: #e2f1f6;
+  background: var(--tint-teal);
   border-color: var(--teal);
 }
 
@@ -683,6 +716,7 @@ html, body {
   .ws-rail { display: none; }
   .shortcut-hint, .mono-status { display: none; }
   .tab-context-bar { flex-direction: column; align-items: flex-start; }
+  .icon-btn, .new-tab-btn, .cmd-btn, .btn-ws-primary { min-height: 44px; }
 }
 
 @media (max-width: 390px) {

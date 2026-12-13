@@ -5,10 +5,16 @@
     document.body.classList.add("is-embedded");
   }
 
+  const THEME_STORAGE_KEY = "vayu-theme";
   const reducedMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const darkSchemeQuery = window.matchMedia("(prefers-color-scheme: dark)");
+
   const sessionBadgeEl = document.getElementById("portal-session-badge");
+  const themeToggleBtn = document.getElementById("btn-theme-toggle");
   const goalForm = document.getElementById("goal-form");
   const goalInput = document.getElementById("goal-input");
+  const createPlanBtn = document.getElementById("btn-create-plan");
+  const portalStatusEl = document.getElementById("portal-status");
   const howToGuide = document.getElementById("how-to-guide");
   const toggleGuideBtn = document.getElementById("btn-toggle-guide");
   const clarificationPanel = document.getElementById("clarification-panel");
@@ -17,17 +23,17 @@
   const clarificationForm = document.getElementById("clarification-form");
   const clarificationInput = document.getElementById("clarification-input");
   const dismissClarifyBtn = document.getElementById("btn-dismiss-clarify");
-  const connectedAppsListEl = document.getElementById("connected-apps-list");
   const connectedAppsCountEl = document.getElementById("connected-apps-count");
+  const workspaceColumnsEl = document.getElementById("workspace-columns");
   const cardsContainer = document.getElementById("approval-cards");
   const pendingCountEl = document.getElementById("pending-count");
+  const clearReviewedBtn = document.getElementById("btn-clear-reviewed");
   const outcomeFeedEl = document.getElementById("outcome-feed");
   const outcomeCountEl = document.getElementById("outcome-count");
 
   const appsModal = document.getElementById("apps-modal");
   const appsModalList = document.getElementById("apps-modal-list");
   const openAppsBtn = document.getElementById("btn-open-apps");
-  const inlineAppsBtn = document.getElementById("btn-inline-apps");
   const closeAppsBtn = document.getElementById("btn-close-apps");
   const appsBackdrop = document.getElementById("apps-modal-backdrop");
 
@@ -37,21 +43,90 @@
     approvals: [],
     outcomes: [],
     pendingClarificationGoal: "",
+    clarifyAnswers: {},
     isPlanning: false,
+    lastFocusedEl: null,
   };
-  const createPlanBtn = document.getElementById("btn-create-plan");
+
+  function getStoredTheme() {
+    try {
+      const val = window.localStorage.getItem(THEME_STORAGE_KEY);
+      return val === "dark" || val === "light" ? val : null;
+    } catch (_err) {
+      return null;
+    }
+  }
+
+  function applyTheme(theme) {
+    const resolved = theme === "dark" ? "dark" : "light";
+    document.documentElement.setAttribute("data-theme", resolved);
+    if (themeToggleBtn) {
+      const isDark = resolved === "dark";
+      themeToggleBtn.setAttribute("aria-pressed", String(isDark));
+      themeToggleBtn.setAttribute(
+        "aria-label",
+        isDark ? "Switch to light theme" : "Switch to dark theme"
+      );
+      const lbl = themeToggleBtn.querySelector(".theme-toggle-label");
+      if (lbl) lbl.textContent = isDark ? "Light" : "Dark";
+    }
+  }
+
+  function initTheme() {
+    const saved = getStoredTheme();
+    const initial = saved || (darkSchemeQuery.matches ? "dark" : "light");
+    applyTheme(initial);
+
+    themeToggleBtn?.addEventListener("click", () => {
+      const current = document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
+      const next = current === "dark" ? "light" : "dark";
+      try {
+        window.localStorage.setItem(THEME_STORAGE_KEY, next);
+      } catch (_err) {
+        // Ignore storage restrictions.
+      }
+      applyTheme(next);
+    });
+
+    darkSchemeQuery.addEventListener("change", (ev) => {
+      if (!getStoredTheme()) {
+        applyTheme(ev.matches ? "dark" : "light");
+      }
+    });
+
+    window.addEventListener("storage", (ev) => {
+      if (ev.key === THEME_STORAGE_KEY && (ev.newValue === "dark" || ev.newValue === "light")) {
+        applyTheme(ev.newValue);
+      }
+    });
+  }
+
+  function showStatus(message) {
+    if (!portalStatusEl) return;
+    if (!message) {
+      portalStatusEl.hidden = true;
+      portalStatusEl.textContent = "";
+      return;
+    }
+    portalStatusEl.textContent = message;
+    portalStatusEl.hidden = false;
+  }
 
   function getConnectedApps() {
     return state.apps.filter((app) => app.connected);
   }
 
-  function renderConnectedApps() {
+  function updateConnectedCount() {
     const connected = getConnectedApps();
     if (connectedAppsCountEl) {
-      connectedAppsCountEl.textContent = String(connected.length);
+      connectedAppsCountEl.textContent = state.apps.length > 0 ? `${connected.length} free` : "—";
     }
-    if (!connectedAppsListEl) return;
-    connectedAppsListEl.innerHTML = "";
+  }
+
+  function syncColumnsVisibility() {
+    if (!workspaceColumnsEl) return;
+    const hasItems = state.approvals.length > 0 || state.outcomes.length > 0;
+    workspaceColumnsEl.dataset.hasItems = hasItems ? "true" : "false";
   }
 
   function renderAppsModal() {
@@ -116,9 +191,10 @@
         card.missing_apps = card.missing_apps.filter((m) => !nowConnectedIds.has(m.id));
       }
     }
-    renderConnectedApps();
+    updateConnectedCount();
     renderAppsModal();
     renderApprovals();
+    showStatus(shouldConnect ? "App connected with draft-only limits." : "App disconnected.");
   }
 
   async function loadPortalApps() {
@@ -131,9 +207,9 @@
         }
       }
     } catch (_err) {
-      // Keeps UI functional offline.
+      // Keeps offline label honest (`—`).
     }
-    renderConnectedApps();
+    updateConnectedCount();
     renderAppsModal();
   }
 
@@ -149,7 +225,7 @@
         }
       }
     } catch (_err) {
-      // Default open workspace label stays visible.
+      // Default open label remains visible.
     }
   }
 
@@ -176,7 +252,7 @@
         card.registered = true;
       }
     } catch (_err) {
-      // Smooth local fallback.
+      // Offline preview fallback.
     }
   }
 
@@ -187,8 +263,9 @@
     const approved = decisionMode !== "decline";
     await ensureRegistered(card);
 
+    let syncedRemote = false;
     try {
-      await fetch("/approvals/decide", {
+      const res = await fetch("/approvals/decide", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -198,21 +275,24 @@
           reason: decisionMode,
         }),
       });
+      syncedRemote = res.ok;
     } catch (_err) {
-      // Deterministic UI fallback.
+      syncedRemote = false;
     }
 
     card.status = approved ? "approved" : "rejected";
     state.outcomes.unshift({
       id: `out-${Date.now()}`,
       app: card.app_label,
-      status: approved ? (decisionMode === "always" ? "allowed rule" : "completed") : "declined",
+      status: approved ? (decisionMode === "always" ? "allowed rule" : "draft ready") : "declined",
       summary: approved ? card.after_text : `Declined: ${card.title}`,
+      synced: syncedRemote,
       time: "Just now",
       undone: false,
       fresh: !reducedMotionQuery.matches,
     });
 
+    showStatus(approved ? "Approved in draft mode. Undo anytime in Recent Activity." : "Plan declined.");
     renderApprovals();
     renderOutcomes();
   }
@@ -220,10 +300,13 @@
   function renderClarification(data, originalGoal) {
     if (!clarificationPanel || !clarificationQuestionsEl || !clarificationMessage) return;
     state.pendingClarificationGoal = originalGoal;
-    clarificationMessage.textContent = data.message || "Tell us one more detail so the plan fits what you need.";
+    state.clarifyAnswers = {};
+    clarificationMessage.textContent = data.message || "Tell us a quick detail so the plan fits cleanly.";
     clarificationQuestionsEl.innerHTML = "";
 
-    for (const q of data.clarifying_questions || []) {
+    const questions = data.clarifying_questions || [];
+    questions.forEach((q, idx) => {
+      const qKey = q.id || `q-${idx}`;
       const block = document.createElement("div");
       block.className = "clarify-q-block";
 
@@ -238,14 +321,25 @@
         chip.type = "button";
         chip.className = "clarify-chip";
         chip.textContent = ans;
+        chip.setAttribute("aria-pressed", "false");
         chip.addEventListener("click", () => {
-          void submitGoalPlan(originalGoal, ans);
+          const already = state.clarifyAnswers[qKey] === ans;
+          if (already) {
+            delete state.clarifyAnswers[qKey];
+          } else {
+            state.clarifyAnswers[qKey] = ans;
+          }
+          chipsWrap.querySelectorAll(".clarify-chip").forEach((btn) => {
+            const active = btn.textContent === state.clarifyAnswers[qKey];
+            btn.classList.toggle("is-selected", active);
+            btn.setAttribute("aria-pressed", String(active));
+          });
         });
         chipsWrap.appendChild(chip);
       }
       block.appendChild(chipsWrap);
       clarificationQuestionsEl.appendChild(block);
-    }
+    });
 
     clarificationPanel.hidden = false;
     clarificationInput?.focus();
@@ -255,6 +349,7 @@
     if (clarificationPanel) clarificationPanel.hidden = true;
     if (clarificationInput) clarificationInput.value = "";
     state.pendingClarificationGoal = "";
+    state.clarifyAnswers = {};
   }
 
   async function submitGoalPlan(goalText, clarificationText = "") {
@@ -268,10 +363,17 @@
         (item.raw_goal || item.title || "").toLowerCase() === normalizedGoal
     );
     if (existingPending && !clarificationText) {
-      renderApprovals();
+      showStatus("That plan is already waiting below.");
+      const existingEl = cardsContainer?.querySelector(`[data-request-id="${existingPending.request_id}"]`);
+      if (existingEl instanceof HTMLElement) {
+        existingEl.classList.add("is-highlighted");
+        existingEl.scrollIntoView({ behavior: reducedMotionQuery.matches ? "auto" : "smooth", block: "nearest" });
+        window.setTimeout(() => existingEl.classList.remove("is-highlighted"), 1200);
+      }
       return;
     }
 
+    showStatus("");
     state.isPlanning = true;
     if (createPlanBtn) {
       createPlanBtn.disabled = true;
@@ -308,6 +410,7 @@
         await ensureRegistered(card);
         state.approvals.unshift(card);
         if (goalInput) goalInput.value = "";
+        showStatus("Plan ready below for your review.");
         renderApprovals();
       }
     } catch (_err) {
@@ -320,7 +423,7 @@
         app_label: "Workspace Draft",
         raw_goal: cleanGoal,
         title: cleanGoal.slice(0, 72),
-        confidence_label: "90% clear match for your request",
+        confidence_label: "90% match · $0 free tools",
         before_text: "No external tools or files changed yet.",
         after_text: "Prepared a clear draft plan waiting for your approval.",
         steps: [
@@ -329,7 +432,7 @@
           "Waits for your sign-off before making any external updates.",
           "Lets you cancel or undo anytime.",
         ],
-        why_summary: "Prepared safely inside draft mode.",
+        why_summary: "Prepared safely inside local draft mode.",
         undo_note: "Cancel or undo anytime with one click",
         missing_apps: [],
         status: "pending",
@@ -350,22 +453,31 @@
   function renderApprovals() {
     if (!cardsContainer) return;
     cardsContainer.innerHTML = "";
-    const pendingCount = state.approvals.filter((item) => item.status === "pending").length;
+    syncColumnsVisibility();
+
+    const pendingCards = state.approvals.filter((item) => item.status === "pending");
+    const reviewedCards = state.approvals.filter((item) => item.status !== "pending");
+    const orderedCards = [...pendingCards, ...reviewedCards];
+
     if (pendingCountEl) {
-      pendingCountEl.textContent = pendingCount === 0 ? "0 waiting" : `${pendingCount} waiting`;
+      pendingCountEl.textContent = pendingCards.length === 0 ? "0 waiting" : `${pendingCards.length} waiting`;
+    }
+    if (clearReviewedBtn) {
+      clearReviewedBtn.hidden = reviewedCards.length === 0;
     }
 
-    if (state.approvals.length === 0) {
+    if (orderedCards.length === 0) {
       const empty = document.createElement("div");
       empty.className = "empty-state";
-      empty.textContent = "Nothing waiting yet. Tell VayuOS what you want to do above to preview a step-by-step plan.";
+      empty.textContent = "Nothing waiting yet. Tell VayuOS what you want to do above to preview a plan.";
       cardsContainer.appendChild(empty);
       return;
     }
 
-    for (const card of state.approvals) {
+    for (const card of orderedCards) {
       const article = document.createElement("article");
       article.className = "approval-card";
+      article.dataset.requestId = card.request_id;
       if (card.status === "approved") article.classList.add("is-decided");
       if (card.status === "rejected") article.classList.add("is-rejected");
 
@@ -376,9 +488,7 @@
       appTag.textContent = card.app_label;
 
       const rightTags = document.createElement("div");
-      rightTags.style.display = "flex";
-      rightTags.style.gap = "6px";
-      rightTags.style.alignItems = "center";
+      rightTags.className = "card-badges";
 
       const costTag = document.createElement("span");
       costTag.className = "cost-pill";
@@ -432,14 +542,14 @@
         const banner = document.createElement("div");
         banner.className = "missing-apps-banner";
         const msg = document.createElement("span");
-        msg.textContent = "Connect to run this on live data (optional for preview):";
+        msg.textContent = "Connect only if you want live account sync:";
         const btns = document.createElement("div");
         btns.className = "missing-connect-btns";
         for (const missingApp of card.missing_apps) {
           const btn = document.createElement("button");
           btn.type = "button";
           btn.className = "btn-connect-inline";
-          btn.textContent = `Connect ${missingApp.name}`;
+          btn.textContent = `Allow ${missingApp.name}`;
           btn.addEventListener("click", () => {
             void toggleAppConnection(missingApp.id, true);
           });
@@ -464,7 +574,7 @@
         card.whyOpen = whyDetails.open;
       });
       const whySum = document.createElement("summary");
-      whySum.textContent = `Why these steps & safety guarantee`;
+      whySum.textContent = "Why these steps & safety guarantee";
       const whyBody = document.createElement("p");
       whyBody.textContent = `${card.why_summary} ${card.undo_note}.`;
       whyDetails.append(whySum, whyBody);
@@ -482,7 +592,9 @@
       const alwaysBtn = document.createElement("button");
       alwaysBtn.type = "button";
       alwaysBtn.className = "btn-always";
-      alwaysBtn.textContent = "Always allow drafts";
+      alwaysBtn.textContent = String(card.tool_name || "").includes("draft")
+        ? "Always allow drafts"
+        : "Trust this tool";
       alwaysBtn.disabled = card.status !== "pending";
       alwaysBtn.addEventListener("click", () => decideCard(card.request_id, "always"));
 
@@ -493,7 +605,7 @@
       declineBtn.disabled = card.status !== "pending";
       declineBtn.addEventListener("click", () => decideCard(card.request_id, "decline"));
 
-      actions.append(approveBtn, alwaysBtn, declineBtn);
+      actions.append(approveBtn, declineBtn, alwaysBtn);
       article.append(bullets, whyDetails, actions);
       cardsContainer.appendChild(article);
     }
@@ -502,6 +614,8 @@
   function renderOutcomes() {
     if (!outcomeFeedEl) return;
     outcomeFeedEl.innerHTML = "";
+    syncColumnsVisibility();
+
     const activeDone = state.outcomes.filter((o) => !o.undone && o.status !== "declined").length;
     const undoneCount = state.outcomes.filter((o) => o.undone).length;
     if (outcomeCountEl) {
@@ -534,22 +648,25 @@
 
       const title = document.createElement("p");
       title.className = "outcome-title";
-      title.textContent = item.undone ? `Reverted: ${item.summary}` : item.summary;
+      title.textContent = item.undone ? `Reverted draft: ${item.summary}` : item.summary;
 
       const footer = document.createElement("div");
       footer.className = "outcome-foot";
       const st = document.createElement("span");
       st.className = "outcome-proof";
-      st.textContent = item.undone ? "Original state restored" : item.status;
+      st.textContent = item.undone
+        ? (item.synced ? "Reverted draft state" : "Marked undone locally")
+        : item.status;
       footer.appendChild(st);
 
-      if (!item.undone && item.status !== "declined") {
+      if (item.status !== "declined") {
         const undoBtn = document.createElement("button");
         undoBtn.type = "button";
         undoBtn.className = "btn-undo";
-        undoBtn.textContent = "Undo";
+        undoBtn.textContent = item.undone ? "Restore" : "Undo";
         undoBtn.addEventListener("click", () => {
-          item.undone = true;
+          item.undone = !item.undone;
+          showStatus(item.undone ? "Draft action reverted." : "Draft action restored.");
           renderOutcomes();
         });
         footer.appendChild(undoBtn);
@@ -576,20 +693,36 @@
 
   function openAppsModal() {
     if (!appsModal) return;
+    state.lastFocusedEl = document.activeElement;
     renderAppsModal();
     appsModal.hidden = false;
+    closeAppsBtn?.focus();
   }
 
   function closeAppsModal() {
     if (!appsModal) return;
     appsModal.hidden = true;
+    if (state.lastFocusedEl instanceof HTMLElement) {
+      state.lastFocusedEl.focus();
+    }
+    state.lastFocusedEl = null;
   }
 
   openAppsBtn?.addEventListener("click", openAppsModal);
-  inlineAppsBtn?.addEventListener("click", openAppsModal);
   closeAppsBtn?.addEventListener("click", closeAppsModal);
   appsBackdrop?.addEventListener("click", closeAppsModal);
   dismissClarifyBtn?.addEventListener("click", hideClarification);
+  clearReviewedBtn?.addEventListener("click", () => {
+    state.approvals = state.approvals.filter((item) => item.status === "pending");
+    renderApprovals();
+    showStatus("Cleared reviewed cards.");
+  });
+
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape" && appsModal && !appsModal.hidden) {
+      closeAppsModal();
+    }
+  });
 
   for (const chip of document.querySelectorAll(".starter-chip")) {
     chip.addEventListener("click", () => {
@@ -607,13 +740,20 @@
 
   clarificationForm?.addEventListener("submit", async (event) => {
     event.preventDefault();
-    if (!state.pendingClarificationGoal || !clarificationInput) return;
-    const answer = clarificationInput.value.trim();
-    if (!answer) return;
-    await submitGoalPlan(state.pendingClarificationGoal, answer);
+    if (!state.pendingClarificationGoal) return;
+    const selectedChips = Object.values(state.clarifyAnswers);
+    const typedAnswer = (clarificationInput?.value || "").trim();
+    const combinedParts = [...selectedChips, ...(typedAnswer ? [typedAnswer] : [])];
+    if (combinedParts.length === 0) {
+      showStatus("Pick a quick option or type a short detail to finish the plan.");
+      clarificationInput?.focus();
+      return;
+    }
+    await submitGoalPlan(state.pendingClarificationGoal, combinedParts.join("; "));
   });
 
-  renderConnectedApps();
+  initTheme();
+  updateConnectedCount();
   renderApprovals();
   renderOutcomes();
   void loadPortalApps();

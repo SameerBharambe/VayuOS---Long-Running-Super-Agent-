@@ -18,6 +18,50 @@
   const activeSessionBadgeEl = document.getElementById("active-session-badge");
   const modelSelectEl = document.getElementById("model-select");
   const osToggleBtn = document.getElementById("btn-os-toggle");
+  const wsThemeBtn = document.getElementById("btn-ws-theme-toggle");
+  const THEME_STORAGE_KEY = "vayu-theme";
+
+  function applyWorkspaceTheme(theme) {
+    const resolved = theme === "dark" ? "dark" : "light";
+    document.documentElement.setAttribute("data-theme", resolved);
+    if (wsThemeBtn) {
+      const isDark = resolved === "dark";
+      wsThemeBtn.textContent = isDark ? "Light" : "Dark";
+      wsThemeBtn.setAttribute("aria-pressed", String(isDark));
+      wsThemeBtn.setAttribute("aria-label", isDark ? "Switch to light theme" : "Switch to dark theme");
+    }
+    try {
+      const iframeDoc = surfaceFrameEl?.contentDocument;
+      if (iframeDoc?.documentElement) {
+        iframeDoc.documentElement.setAttribute("data-theme", resolved);
+      }
+    } catch (_err) {
+      // Cross-origin frame guard.
+    }
+  }
+
+  (() => {
+    let saved = null;
+    try {
+      const v = window.localStorage.getItem(THEME_STORAGE_KEY);
+      saved = v === "dark" || v === "light" ? v : null;
+    } catch (_err) {
+      saved = null;
+    }
+    const sysDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+    applyWorkspaceTheme(saved || (sysDark ? "dark" : "light"));
+
+    wsThemeBtn?.addEventListener("click", () => {
+      const cur = document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
+      const next = cur === "dark" ? "light" : "dark";
+      try {
+        window.localStorage.setItem(THEME_STORAGE_KEY, next);
+      } catch (_err) {
+        // Ignore storage error.
+      }
+      applyWorkspaceTheme(next);
+    });
+  })();
   const sideDrawerEl = document.getElementById("ws-side-drawer");
   const sideModelLabelEl = document.getElementById("side-model-label");
   const sideFormEl = document.getElementById("side-form");

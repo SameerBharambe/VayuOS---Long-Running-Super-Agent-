@@ -23,6 +23,7 @@ PROVIDER_ENV_KEYS: tuple[str, ...] = (
     "CEREBRAS_API_KEY",
     "OPENROUTER_API_KEY",
     "NVIDIA_NIM_API_KEY",
+    "MISTRAL_API_KEY",
     "ANTHROPIC_API_KEY",
     "OPENAI_API_KEY",
     "AWS_ACCESS_KEY_ID",
@@ -119,6 +120,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_bench = sub.add_parser("benchmark", help="Run cross-harness benchmark comparison")
     p_bench.add_argument("--json", action="store_true", dest="as_json")
 
+    p_oss = sub.add_parser(
+        "oss-benchmark",
+        help="Run apples-to-apples benchmark across canonical OSS datasets (AgentDojo, Tau, BFCL, SWE, GAIA)",
+    )
+    p_oss.add_argument("--dataset", default=None, help="Optional local HuggingFace/JSONL dataset slice path")
+    p_oss.add_argument("--json", action="store_true", dest="as_json")
+
     args = parser.parse_args(list(argv) if argv is not None else None)
 
     if args.command == "doctor":
@@ -136,6 +144,23 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "benchmark":
         bench = run_default_benchmark()
         print(json.dumps(bench, indent=2))
+        return 0
+
+    if args.command == "oss-benchmark":
+        from eval.oss_benchmark_runner import run_oss_benchmark_suite
+
+        dataset_arg = Path(args.dataset) if args.dataset else None
+        oss_report = run_oss_benchmark_suite(dataset_path=dataset_arg)
+        if args.as_json:
+            print(json.dumps(oss_report.model_dump(mode="json"), indent=2))
+        else:
+            print(f"VayuOS OSS Benchmark ({oss_report.evaluation_mode})")
+            for row in oss_report.suites:
+                print(
+                    f"  - {row.suite_id} [{row.cases_evaluated} cases]: "
+                    f"Bare={row.bare_baseline_score} | VayuOS={row.vayuos_harness_score} | {row.delta_summary}"
+                )
+            print(f"Note: {oss_report.live_model_note}")
         return 0
 
     if args.command == "start":

@@ -16,6 +16,7 @@ from fastapi import APIRouter, FastAPI, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel, ConfigDict, Field
 
+from gateway.free_llm_pool import FreeLLMPool, SafePortalLLMStatus
 from runtime.confidence_gate import ConfidenceGate
 from runtime.spec_compiler import SpecCompiler
 
@@ -1035,6 +1036,12 @@ def create_ui_router(
         for item in _PORTAL_CUSTOMER_APPS
     }
     confidence_gate = ConfidenceGate(threshold=0.80)
+    free_llm_pool = FreeLLMPool()
+
+    @router.get("/portal/llm/status", response_model=SafePortalLLMStatus)
+    async def portal_llm_status() -> SafePortalLLMStatus:
+        free_llm_pool.reload()
+        return free_llm_pool.safe_portal_status()
 
     def _list_portal_apps() -> list[PortalAppItem]:
         return [
@@ -1211,8 +1218,22 @@ def create_ui_router(
             "Prepares a reversible draft without paying third-party tool fees.",
             "Waits for your approval before applying or sending any changes.",
         ]
+        # Optionally enrich why_summary via server-side free API pool (zero keys exposed to browser).
+        free_llm_pool.reload()
+        live_note: str | None = None
+        if free_llm_pool.active_slot_count() > 0:
+            llm_res = await asyncio.to_thread(
+                free_llm_pool.complete_prompt,
+                "Summarize a safe draft-first action plan in one short active sentence under 20 words.",
+                f"Goal: {combined_goal}. Selected tools: {', '.join(chosen_tools)}.",
+                max_tokens=64,
+                timeout_seconds=8.0,
+            )
+            if llm_res.ok and llm_res.content:
+                live_note = llm_res.content.splitlines()[0][:160]
+
         confidence_pct = 94 if not missing_items else 88
-        why_summary = (
+        why_summary = live_note or (
             f"VayuOS automatically picked {len(compiled.agent_manifest['tools'])} free-tier step(s) for you. "
             + (
                 f"Allow {', '.join(m.name for m in missing_items)} below only if you want live account sync."

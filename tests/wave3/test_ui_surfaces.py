@@ -146,6 +146,17 @@ def test_surface_contracts_wired_to_gateway_and_observability() -> None:
     assert "/portal/apps" in portal_js
     assert "/approvals/request" in portal_js
     assert "/approvals/decide" in portal_js
+    assert 'btn-theme-toggle' in portal_html
+    assert 'vayu-theme' in portal_js
+
+    portal_css = (UI_ROOT / "customer_portal" / "portal.css").read_text(encoding="utf-8")
+    ws_css = (UI_ROOT / "workspace" / "workspace.css").read_text(encoding="utf-8")
+    assert 'data-theme="dark"' in portal_css
+    assert "prefers-color-scheme: dark" in portal_css
+    assert "min-height: 44px" in portal_css
+    assert ":focus-visible" in portal_css
+    assert 'data-theme="dark"' in ws_css
+    assert "prefers-color-scheme: dark" in ws_css
 
     assert "Langfuse" in console_html
     assert "Karpathy LLM Wiki" in console_html
