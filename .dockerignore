@@ -4,7 +4,9 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 node_modules/
-vendor/
+vendor/*
+!vendor/ecc/
+!vendor/ecc/**
 .git/
 .env
 tests/

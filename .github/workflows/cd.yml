@@ -1,4 +1,4 @@
-name: Verifiable Agent OS CD
+name: VayuOS CD
 
 on:
   push:
@@ -67,7 +67,9 @@ jobs:
             if curl -fsS http://127.0.0.1:8080/healthz; then
               curl -fsS http://127.0.0.1:8080/ > /dev/null
               curl -fsS http://127.0.0.1:8080/portal > /dev/null
+              curl -fsS http://127.0.0.1:8080/workspace > /dev/null
               curl -fsS http://127.0.0.1:8080/admin > /dev/null
+              curl -fsS http://127.0.0.1:8080/api/v1/directory > /dev/null
               exit 0
             fi
             sleep 1

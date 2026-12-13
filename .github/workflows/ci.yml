@@ -1,4 +1,4 @@
-name: Verifiable Agent OS CI
+name: VayuOS CI
 
 on:
   push:
@@ -34,6 +34,11 @@ jobs:
 
       - name: Run strict Mypy type checks
         run: mypy domain_pack compliance billing ontology ingest gateway ui bridge runtime memory serving eval
+
+      - name: Run CLI self-check and harness benchmark
+        run: |
+          vayuos doctor --json
+          vayuos benchmark --json
 
       - name: Run Waves 1-3, CI/CD, and E2E pytest suites
         run: pytest

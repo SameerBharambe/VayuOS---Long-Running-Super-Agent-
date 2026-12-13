@@ -6,7 +6,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-COPY pyproject.toml README.md ./
+COPY pyproject.toml README.md figma.config.json .mcp.json ./
 COPY domain_pack ./domain_pack
 COPY config ./config
 COPY ingest ./ingest
@@ -20,6 +20,9 @@ COPY serving ./serving
 COPY eval ./eval
 COPY compliance ./compliance
 COPY billing ./billing
+COPY wiki ./wiki
+COPY vendor ./vendor
+COPY .agents ./.agents
 
 RUN pip install --upgrade pip && pip install .
 
