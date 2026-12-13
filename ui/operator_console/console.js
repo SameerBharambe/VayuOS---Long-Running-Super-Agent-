@@ -1,6 +1,10 @@
 (() => {
   "use strict";
 
+  if (window.location.search.includes("embed=1")) {
+    document.body.classList.add("is-embedded");
+  }
+
   const reducedMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
   const deckEl = document.getElementById("radar-deck");
   const remainingEl = document.getElementById("radar-remaining");

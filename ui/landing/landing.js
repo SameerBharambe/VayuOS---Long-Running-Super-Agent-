@@ -1,6 +1,10 @@
 (() => {
   "use strict";
 
+  if (window.location.search.includes("embed=1")) {
+    document.body.classList.add("is-embedded");
+  }
+
   const reducedMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
   const kineticWordEl = document.getElementById("kinetic-word");
   const planeSteps = Array.from(document.querySelectorAll(".plane-step"));

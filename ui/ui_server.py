@@ -320,7 +320,7 @@ def _default_mcp_catalog() -> list[dict[str, Any]]:
             "category": "Design",
             "auth_required": True,
             "authenticated": True,
-            "account_label": "sameerbharambe6@gmail.com (Figma Full)",
+            "account_label": "design@novacloud.dev (Figma Full)",
             "access_level": "action_scoped",
             "transport": "https://mcp.figma.com/mcp",
             "tools": ["use_figma", "create_new_file", "get_screenshot", "get_variable_defs"],
@@ -331,7 +331,7 @@ def _default_mcp_catalog() -> list[dict[str, Any]]:
             "category": "Engineering",
             "auth_required": True,
             "authenticated": True,
-            "account_label": "SameerBharambe (OAuth scoped)",
+            "account_label": "eng@novacloud.dev (OAuth scoped)",
             "access_level": "action_scoped",
             "transport": "mcp://github",
             "tools": ["list_pull_requests", "get_diff", "stage_merge_commit"],
@@ -790,12 +790,22 @@ def create_ui_router(
 
         keymap = "Cmd (macOS)" if payload.os_mode == "macos" else "Ctrl (Windows)"
         active_context = f" using {payload.active_file}" if payload.active_file else ""
-        return SideQuestionResponse(
-            answer=(
+        if "@mcp" in q:
+            active_mcps = [m["name"] for m in mcp_catalog.values() if m.get("authenticated")]
+            pending_mcps = [m["name"] for m in mcp_catalog.values() if not m.get("authenticated")]
+            answer_text = (
+                f"[{payload.active_model} · {keymap}] Connected MCPs ({len(active_mcps)}): "
+                f"{', '.join(active_mcps[:5])}. Needs Sign-In ({len(pending_mcps)}): "
+                f"{', '.join(pending_mcps) or 'none'}."
+            )
+        else:
+            answer_text = (
                 f"[{payload.active_model} · {keymap}] Verified intent{active_context}. "
-                f"Runtime checks CaMeL IFC taint tags, restricts tools to connected org MCPs, "
-                f"and logs every decision before execution."
-            ),
+                "Runtime checks CaMeL IFC taint tags, restricts tools to connected org MCPs, "
+                "and logs every decision before execution."
+            )
+        return SideQuestionResponse(
+            answer=answer_text,
             confidence=0.94,
             clarifying_questions=[],
             grounded_refs=refs or ["config/litellm_config.yaml", ".mcp.json"],

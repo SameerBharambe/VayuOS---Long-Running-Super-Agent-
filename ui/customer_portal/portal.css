@@ -444,6 +444,10 @@ a {
   font-size: 0.92rem;
 }
 
+body.is-embedded .portal-header {
+  display: none;
+}
+
 .outcome-proof {
   margin: 0;
   font-family: var(--font-mono);

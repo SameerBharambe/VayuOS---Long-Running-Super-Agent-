@@ -121,7 +121,7 @@
     activeView = view;
     const current = tabs.find((t) => t.id === activeTabId);
     if (current) current.view = view;
-    surfaceFrameEl?.setAttribute("src", SURFACE_URLS[view]);
+    surfaceFrameEl?.setAttribute("src", `${SURFACE_URLS[view]}?embed=1`);
     switchMode("surface");
     if (activeSurfaceBadgeEl) {
       activeSurfaceBadgeEl.textContent = `SURFACE: ${view.toUpperCase()}`;

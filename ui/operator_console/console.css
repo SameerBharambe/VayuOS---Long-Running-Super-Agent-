@@ -419,12 +419,18 @@ a {
   text-transform: uppercase;
 }
 
+body.is-embedded .console-header {
+  display: none;
+}
+
+.trace-table td:first-child,
 .trace-link {
   font-family: var(--font-mono);
   font-size: 0.76rem;
   color: var(--color-teal);
   text-decoration: underline;
   text-underline-offset: 2px;
+  white-space: nowrap;
 }
 
 /* Karpathy LLM Wiki Browser */

@@ -486,6 +486,10 @@ code {
   font-weight: 500;
 }
 
+body.is-embedded .site-header {
+  display: none;
+}
+
 .site-footer {
   border-top: 1px solid var(--hairline);
   padding: 28px 0;
@@ -497,6 +501,37 @@ code {
   display: flex;
   flex-direction: column;
   gap: 14px;
+  background-color: #ffffff;
+  color: var(--color-obsidian);
+  border: 1px solid var(--hairline);
+}
+
+.interactive-stage .ledger-head {
+  border-bottom-color: var(--hairline);
+}
+
+.interactive-stage .mono-label {
+  color: var(--color-slate);
+}
+
+.interactive-stage .status-tag {
+  background-color: #e2f1f6;
+  color: var(--color-teal);
+  border-color: var(--hairline);
+}
+
+.interactive-stage .btn-secondary {
+  background-color: var(--color-alabaster);
+  color: var(--color-obsidian);
+  border: 1px solid var(--hairline);
+}
+
+.interactive-stage .btn-primary:disabled {
+  background-color: #141619;
+  color: #ffffff;
+  border-color: #141619;
+  opacity: 0.9;
+  cursor: default;
 }
 
 .scenario-tabs {
@@ -519,8 +554,9 @@ code {
 
 .scenario-btn.is-active {
   border-color: var(--color-teal);
-  background: #ffffff;
+  background: #e2f1f6;
   color: var(--color-obsidian);
+  font-weight: 600;
 }
 
 .demo-panel {

@@ -1,6 +1,10 @@
 (() => {
   "use strict";
 
+  if (window.location.search.includes("embed=1")) {
+    document.body.classList.add("is-embedded");
+  }
+
   const reducedMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
   const orgSelectEl = document.getElementById("org-select");
   const usecaseLabelEl = document.getElementById("org-usecase-label");
@@ -300,7 +304,7 @@
     cardsContainer.innerHTML = "";
     const pendingCount = state.approvals.filter((item) => item.status === "pending").length;
     if (pendingCountEl) {
-      pendingCountEl.textContent = `${pendingCount} waiting`;
+      pendingCountEl.textContent = pendingCount === 0 ? "All caught up" : `${pendingCount} waiting`;
     }
 
     for (const card of state.approvals) {
@@ -353,6 +357,10 @@
 
       const whyDetails = document.createElement("details");
       whyDetails.className = "decision-why";
+      whyDetails.open = Boolean(card.whyOpen);
+      whyDetails.addEventListener("toggle", () => {
+        card.whyOpen = whyDetails.open;
+      });
       whyDetails.innerHTML = `<summary>Why we prepared this (${card.app})</summary><p>${card.confidence}. ${card.undoNote}.</p>`;
 
       const actions = document.createElement("div");
@@ -389,7 +397,11 @@
     if (!outcomeFeedEl) return;
     outcomeFeedEl.innerHTML = "";
     if (outcomeCountEl) {
-      outcomeCountEl.textContent = `${state.outcomes.length} completed`;
+      const activeDone = state.outcomes.filter((o) => !o.undone && o.status !== "declined").length;
+      const undoneCount = state.outcomes.filter((o) => o.undone).length;
+      outcomeCountEl.textContent = undoneCount > 0
+        ? `${activeDone} completed · ${undoneCount} undone`
+        : `${activeDone} completed`;
     }
 
     for (const item of state.outcomes) {

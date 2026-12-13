@@ -302,8 +302,10 @@ html, body {
 .ws-content-wrap {
   flex: 1;
   min-height: 0;
+  min-width: 0;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
+  overflow: hidden;
 }
 
 .ws-surface-pane {
@@ -344,10 +346,16 @@ html, body {
   background: var(--bg);
 }
 
-.ws-content-wrap {
+.ws-content-wrap > .ws-surface-pane {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.wb-detail-col {
+  min-width: 0;
+  overflow: hidden;
   display: flex;
-  flex: 1;
-  min-height: 0;
+  flex-direction: column;
 }
 
 .ws-surface-pane {
@@ -370,7 +378,20 @@ html, body {
 
 .topbar-select {
   width: auto;
-  max-width: 240px;
+  max-width: 175px;
+}
+
+.ws-side-drawer {
+  width: 320px;
+  flex-shrink: 0;
+  height: 100%;
+  overflow-y: auto;
+  border-left: 1px solid var(--border);
+  background: var(--surface-muted);
+  display: flex;
+  flex-direction: column;
+  padding: 12px;
+  gap: 10px;
 }
 
 .mono-mini {
