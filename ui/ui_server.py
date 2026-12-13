@@ -20,6 +20,13 @@ from gateway.free_llm_pool import FreeLLMPool, SafePortalLLMStatus
 from ontology.taint_tracker import ProvenanceEnvelope
 from runtime.confidence_gate import ConfidenceGate
 from runtime.spec_compiler import SpecCompiler
+from ui.portal_engine import (
+    ExtractedDocument,
+    execute_approved_deliverable,
+    extract_attachment_document,
+    is_read_only_query,
+    synthesize_direct_answer,
+)
 
 UI_ROOT_DIR: Final[Path] = Path(__file__).resolve().parent
 REPO_ROOT_DIR: Final[Path] = UI_ROOT_DIR.parent
@@ -251,14 +258,15 @@ class PortalAppConnectRequest(BaseModel):
 
 
 class PortalAttachment(BaseModel):
-    """Sanitized file metadata + bounded text preview attached by a user on `/portal`."""
+    """Sanitized file metadata + optional base64 PDF or text preview attached on `/portal`."""
 
     model_config = ConfigDict(extra="forbid")
 
     name: str = Field(..., min_length=1, max_length=180)
     mime_type: str = Field(default="application/octet-stream", max_length=120)
     size_bytes: int = Field(default=0, ge=0, le=25_000_000)
-    text_preview: str = Field(default="", max_length=4000)
+    text_preview: str = Field(default="", max_length=16_000)
+    content_base64: str = Field(default="", max_length=16_000_000)
 
 
 class PortalPlanRequest(BaseModel):
@@ -304,8 +312,42 @@ class PortalPlanCard(BaseModel):
     missing_apps: list[PortalAppItem] = Field(default_factory=list)
 
 
+class PortalDirectAnswer(BaseModel):
+    """Immediate read-only inference/explanation result streamed directly in chat."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: str
+    markdown: str
+    used_live_llm: bool
+    sources_used: list[str] = Field(default_factory=list)
+    follow_up_prompts: list[str] = Field(default_factory=list)
+
+
+class PortalExecuteRequest(BaseModel):
+    """Execute an approved draft/build plan and return the generated deliverable."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    request_id: str = Field(..., min_length=1, max_length=80)
+    goal: str = Field(default="", max_length=600)
+    tool_name: str = Field(default="workspace.prepare_plan", max_length=120)
+    attachments: list[PortalAttachment] = Field(default_factory=list, max_length=5)
+
+
+class PortalExecuteResponse(BaseModel):
+    """Concrete deliverable produced after human approval."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    request_id: str
+    title: str
+    output_markdown: str
+    used_live_llm: bool
+
+
 class PortalPlanResponse(BaseModel):
-    """Response returned by `/portal/plan` for clarification or ready-to-approve plans."""
+    """Response returned by `/portal/plan` for direct answers, clarification, or plans."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -313,6 +355,7 @@ class PortalPlanResponse(BaseModel):
     message: str
     clarifying_questions: list[PortalClarificationQuestion] = Field(default_factory=list)
     card: PortalPlanCard | None = None
+    answer: PortalDirectAnswer | None = None
 
 
 _PORTAL_CUSTOMER_APPS: Final[list[dict[str, Any]]] = [
@@ -1101,12 +1144,25 @@ def create_ui_router(
                 detail="Please describe what you need done or attach a file.",
             )
 
-        # Quarantine any attached filenames and previews as untrusted external data (IFC).
+        # Extract PDF/CSV/text safely in a thread and quarantine payloads via CaMeL IFC.
         att_names = [a.name for a in attachments]
+        extracted_docs: list[ExtractedDocument] = []
+        if attachments:
+            extracted_docs = await asyncio.to_thread(
+                lambda: [
+                    extract_attachment_document(
+                        name=a.name,
+                        mime_type=a.mime_type,
+                        text_preview=a.text_preview,
+                        content_base64=a.content_base64,
+                    )
+                    for a in attachments
+                ]
+            )
         _att_envelope = ProvenanceEnvelope.tag_external(
             {
                 "attachment_names": ", ".join(att_names),
-                "attachment_previews": "\n".join(a.text_preview[:400] for a in attachments),
+                "attachment_previews": "\n".join(d.extracted_text[:600] for d in extracted_docs),
             }
         )
 
@@ -1117,6 +1173,23 @@ def create_ui_router(
         goal_words = re.findall(r"[A-Za-z0-9']+", goal_clean)
         words = re.findall(r"[A-Za-z0-9']+", combined_goal)
         lower_goal = combined_goal.lower()
+
+        # Auto-route read-only questions / lesson explanations directly to inference (no blocking card).
+        if is_read_only_query(
+            combined_goal if clarification_clean or goal_clean else "",
+            has_attachments=bool(attachments),
+        ) and (bool(goal_clean) or bool(clarification_clean)):
+            direct = await asyncio.to_thread(
+                synthesize_direct_answer,
+                combined_goal,
+                extracted_docs,
+                free_llm_pool,
+            )
+            return PortalPlanResponse(
+                status="direct_answer",
+                message=direct["title"],
+                answer=PortalDirectAnswer(**direct),
+            )
 
         vague_phrases = {
             "help",
@@ -1396,6 +1469,37 @@ def create_ui_router(
             message="Plan ready for your review.",
             clarifying_questions=[],
             card=card,
+        )
+
+    @router.post("/portal/execute", response_model=PortalExecuteResponse)
+    async def execute_portal_plan(payload: PortalExecuteRequest) -> PortalExecuteResponse:
+        extracted_docs = (
+            await asyncio.to_thread(
+                lambda: [
+                    extract_attachment_document(
+                        name=a.name,
+                        mime_type=a.mime_type,
+                        text_preview=a.text_preview,
+                        content_base64=a.content_base64,
+                    )
+                    for a in payload.attachments
+                ]
+            )
+            if payload.attachments
+            else []
+        )
+        res = await asyncio.to_thread(
+            execute_approved_deliverable,
+            goal=payload.goal,
+            tool_name=payload.tool_name,
+            docs=extracted_docs,
+            pool=free_llm_pool,
+        )
+        return PortalExecuteResponse(
+            request_id=payload.request_id,
+            title=res["title"],
+            output_markdown=res["output_markdown"],
+            used_live_llm=res["used_live_llm"],
         )
 
     return router

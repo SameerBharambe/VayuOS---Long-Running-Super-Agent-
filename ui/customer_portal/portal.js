@@ -196,16 +196,33 @@
     });
   }
 
+  function readFileAsBase64(file) {
+    return new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = typeof reader.result === "string" ? reader.result : "";
+        const commaIdx = result.indexOf(",");
+        resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : "");
+      };
+      reader.onerror = () => resolve("");
+      reader.readAsDataURL(file);
+    });
+  }
+
   async function addAttachedFiles(fileList) {
     const incoming = Array.from(fileList || []).slice(0, 5 - state.attachments.length);
     for (const f of incoming) {
       let preview = "";
+      let contentBase64 = "";
+      const isPdf = f.type === "application/pdf" || /\.pdf$/i.test(f.name);
       const textLike =
         f.type.startsWith("text/") ||
         /\.(txt|md|csv|json|py|js|ts|html|css)$/i.test(f.name);
-      if (textLike && f.size <= 512_000) {
+      if (isPdf && f.size <= 11_000_000) {
+        contentBase64 = await readFileAsBase64(f);
+      } else if (textLike && f.size <= 512_000) {
         try {
-          preview = (await f.text()).slice(0, 3500);
+          preview = (await f.text()).slice(0, 12000);
         } catch (_err) {
           preview = "";
         }
@@ -215,12 +232,117 @@
         mime_type: f.type || "application/octet-stream",
         size_bytes: f.size || 0,
         text_preview: preview,
+        content_base64: contentBase64,
       });
     }
     renderAttachments();
     if (incoming.length > 0) {
-      showStatus(`Attached ${incoming.map((x) => x.name).join(", ")}. Tell VayuOS what you want or click Send.`);
+      showStatus(`Attached ${incoming.map((x) => x.name).join(", ")}. Ask a question or press Enter.`);
     }
+  }
+
+  function appendInlineFormatted(parent, lineText) {
+    const tokenRe = /(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*)/g;
+    let lastIdx = 0;
+    let match = tokenRe.exec(lineText);
+    while (match !== null) {
+      if (match.index > lastIdx) {
+        parent.appendChild(document.createTextNode(lineText.slice(lastIdx, match.index)));
+      }
+      const tok = match[0];
+      if (tok.startsWith("**") && tok.endsWith("**")) {
+        const strong = document.createElement("strong");
+        strong.textContent = tok.slice(2, -2);
+        parent.appendChild(strong);
+      } else if (tok.startsWith("`") && tok.endsWith("`")) {
+        const code = document.createElement("code");
+        code.textContent = tok.slice(1, -1);
+        parent.appendChild(code);
+      } else if (tok.startsWith("*") && tok.endsWith("*")) {
+        const em = document.createElement("em");
+        em.textContent = tok.slice(1, -1);
+        parent.appendChild(em);
+      }
+      lastIdx = tokenRe.lastIndex;
+      match = tokenRe.exec(lineText);
+    }
+    if (lastIdx < lineText.length) {
+      parent.appendChild(document.createTextNode(lineText.slice(lastIdx)));
+    }
+  }
+
+  function renderMarkdownInto(container, markdown) {
+    const lines = String(markdown || "").split(/\r?\n/);
+    let inCode = false;
+    let codeBuf = [];
+    let listEl = null;
+
+    function flushList() {
+      if (listEl) {
+        container.appendChild(listEl);
+        listEl = null;
+      }
+    }
+
+    for (const rawLine of lines) {
+      if (rawLine.trim().startsWith("```")) {
+        flushList();
+        if (!inCode) {
+          inCode = true;
+          codeBuf = [];
+        } else {
+          const pre = document.createElement("pre");
+          pre.className = "md-code-block";
+          const code = document.createElement("code");
+          code.textContent = codeBuf.join("\n");
+          pre.appendChild(code);
+          container.appendChild(pre);
+          inCode = false;
+          codeBuf = [];
+        }
+        continue;
+      }
+      if (inCode) {
+        codeBuf.push(rawLine);
+        continue;
+      }
+
+      const line = rawLine.trim();
+      if (!line) {
+        flushList();
+        continue;
+      }
+      if (line === "---") {
+        flushList();
+        container.appendChild(document.createElement("hr"));
+        continue;
+      }
+      const headingMatch = line.match(/^(#{1,3})\s+(.+)$/);
+      if (headingMatch) {
+        flushList();
+        const level = headingMatch[1].length;
+        const h = document.createElement(level === 1 ? "h2" : "h3");
+        h.className = "md-heading";
+        appendInlineFormatted(h, headingMatch[2]);
+        container.appendChild(h);
+        continue;
+      }
+      if (line.startsWith("- ") || line.startsWith("* ")) {
+        if (!listEl) {
+          listEl = document.createElement("ul");
+          listEl.className = "md-list";
+        }
+        const li = document.createElement("li");
+        appendInlineFormatted(li, line.slice(2));
+        listEl.appendChild(li);
+        continue;
+      }
+      flushList();
+      const p = document.createElement("p");
+      appendInlineFormatted(p, line);
+      container.appendChild(p);
+    }
+    flushList();
   }
 
   function renderThreadList() {
@@ -376,7 +498,33 @@
     card.status = approved ? "approved" : "rejected";
     card.synced = syncedRemote;
     card.undone = false;
-    showStatus(approved ? "Approved in draft mode. Click Undo anytime to revert." : "Declined.");
+
+    if (approved && !STANDALONE_FILE_MODE) {
+      card.executing = true;
+      renderConversation();
+      try {
+        const execRes = await fetch(apiUrl("/portal/execute"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            request_id: card.request_id,
+            goal: card.raw_goal || card.title,
+            tool_name: card.tool_name,
+            attachments: card.attachments_snapshot || [],
+          }),
+        });
+        if (execRes.ok) {
+          const execData = await execRes.json();
+          card.deliverable = execData;
+        }
+      } catch (_err) {
+        // Offline / preview deliverable optional.
+      } finally {
+        card.executing = false;
+      }
+    }
+
+    showStatus(approved ? "Approved and generated output below. Click Undo anytime." : "Declined.");
     renderConversation();
   }
 
@@ -460,6 +608,30 @@
         p.className = "assistant-prose";
         p.textContent = msg.prose;
         turn.appendChild(p);
+      }
+
+      if (msg.answer) {
+        const ans = msg.answer;
+        const ansBox = document.createElement("div");
+        ansBox.className = "md-body";
+        renderMarkdownInto(ansBox, ans.markdown);
+        turn.appendChild(ansBox);
+
+        if (Array.isArray(ans.follow_up_prompts) && ans.follow_up_prompts.length > 0) {
+          const fRow = document.createElement("div");
+          fRow.className = "followup-row";
+          for (const promptText of ans.follow_up_prompts) {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "clarify-chip";
+            btn.textContent = promptText;
+            btn.addEventListener("click", () => {
+              void submitGoalPlan(promptText, "", msg.attachments_snapshot || []);
+            });
+            fRow.appendChild(btn);
+          }
+          turn.appendChild(fRow);
+        }
       }
 
       if (msg.clarification) {
@@ -645,6 +817,21 @@
 
           actions.append(approveBtn, declineBtn, alwaysBtn);
         } else if (card.status === "approved") {
+          if (card.deliverable && !card.undone) {
+            const outBox = document.createElement("div");
+            outBox.className = "deliverable-box";
+            const outHead = document.createElement("div");
+            outHead.className = "deliverable-head";
+            const outTitle = document.createElement("strong");
+            outTitle.textContent = card.deliverable.title || "Generated Output";
+            outHead.appendChild(outTitle);
+            outBox.appendChild(outHead);
+            const mdDiv = document.createElement("div");
+            mdDiv.className = "md-body";
+            renderMarkdownInto(mdDiv, card.deliverable.output_markdown || "");
+            outBox.appendChild(mdDiv);
+            article.appendChild(outBox);
+          }
           const undoBtn = document.createElement("button");
           undoBtn.type = "button";
           undoBtn.className = "btn-undo";
@@ -798,7 +985,13 @@
         data = await res.json();
       }
 
-      if (data.status === "needs_clarification") {
+      if (data.status === "direct_answer" && data.answer) {
+        thread.messages.push({
+          role: "assistant",
+          answer: data.answer,
+          attachments_snapshot: activeAttachments,
+        });
+      } else if (data.status === "needs_clarification") {
         thread.messages.push({
           role: "assistant",
           prose: data.message,
@@ -814,6 +1007,8 @@
       } else if (data.card) {
         const card = {
           ...data.card,
+          raw_goal: cleanGoal,
+          attachments_snapshot: activeAttachments,
           status: "pending",
           registered: false,
           undone: false,

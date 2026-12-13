@@ -525,6 +525,74 @@ body.is-embedded .app-shell {
   color: var(--color-obsidian);
 }
 
+.md-body {
+  display: grid;
+  gap: 8px;
+  font-size: 0.95rem;
+  line-height: 1.6;
+  color: var(--color-obsidian);
+}
+
+.md-body p {
+  margin: 0;
+}
+
+.md-body code {
+  font-family: var(--font-mono);
+  font-size: 0.84em;
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: var(--surface-sunken);
+  color: var(--color-teal-text);
+}
+
+.md-heading {
+  margin: 6px 0 2px;
+  font-family: var(--font-sans);
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+
+.md-list {
+  margin: 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 5px;
+}
+
+.md-code-block {
+  margin: 4px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  background: var(--surface-sunken);
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  line-height: 1.48;
+}
+
+.followup-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.deliverable-box {
+  padding: 14px 16px;
+  border: 1px solid var(--color-teal);
+  border-radius: 10px;
+  background: var(--surface-elevated);
+  display: grid;
+  gap: 8px;
+}
+
+.deliverable-head {
+  font-size: 0.9rem;
+  color: var(--color-teal-text);
+}
+
 /* Inline Clarification inside Thread */
 .clarify-card {
   padding: 16px 18px;

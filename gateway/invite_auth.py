@@ -23,6 +23,7 @@ _ALLOWED_CLIENT_EXACT_PATHS: Final[frozenset[str]] = frozenset(
     {
         "/portal",
         "/portal/plan",
+        "/portal/execute",
         "/portal/apps",
         "/portal/apps/connect",
         "/portal/llm/status",
