@@ -37,7 +37,9 @@
     approvals: [],
     outcomes: [],
     pendingClarificationGoal: "",
+    isPlanning: false,
   };
+  const createPlanBtn = document.getElementById("btn-create-plan");
 
   function getConnectedApps() {
     return state.apps.filter((app) => app.connected);
@@ -269,7 +271,24 @@
 
   async function submitGoalPlan(goalText, clarificationText = "") {
     const cleanGoal = goalText.trim();
-    if (!cleanGoal) return;
+    if (!cleanGoal || state.isPlanning) return;
+
+    const normalizedGoal = cleanGoal.toLowerCase();
+    const existingPending = state.approvals.find(
+      (item) =>
+        item.status === "pending" &&
+        (item.raw_goal || item.title || "").toLowerCase() === normalizedGoal
+    );
+    if (existingPending && !clarificationText) {
+      renderApprovals();
+      return;
+    }
+
+    state.isPlanning = true;
+    if (createPlanBtn) {
+      createPlanBtn.disabled = true;
+      createPlanBtn.textContent = "Preparing...";
+    }
 
     try {
       const res = await fetch("/portal/plan", {
@@ -293,12 +312,14 @@
       if (data.card) {
         const card = {
           ...data.card,
+          raw_goal: cleanGoal,
           status: "pending",
           registered: false,
           whyOpen: false,
         };
         await ensureRegistered(card);
         state.approvals.unshift(card);
+        if (goalInput) goalInput.value = "";
         renderApprovals();
       }
     } catch (_err) {
@@ -309,6 +330,7 @@
         workflow_id: `wf-${suffix}`,
         tool_name: "workspace.prepare_plan",
         app_label: "Workspace Draft",
+        raw_goal: cleanGoal,
         title: cleanGoal.slice(0, 72),
         confidence_label: "90% clear match for your request",
         before_text: "No external tools or files changed yet.",
@@ -326,7 +348,14 @@
         registered: false,
       };
       state.approvals.unshift(fallbackCard);
+      if (goalInput) goalInput.value = "";
       renderApprovals();
+    } finally {
+      state.isPlanning = false;
+      if (createPlanBtn) {
+        createPlanBtn.disabled = false;
+        createPlanBtn.textContent = "Create Plan";
+      }
     }
   }
 
