@@ -194,11 +194,40 @@
     if (connectedAppsEl) {
       connectedAppsEl.innerHTML = "";
       for (const app of cfg.apps) {
-        const chip = document.createElement("span");
-        chip.className = "app-chip";
-        chip.innerHTML = `<strong>${app.name}</strong> <span class="app-perm">${app.permission}</span>`;
+        const needsAuth = app.authenticated === false;
+        const chip = document.createElement(needsAuth ? "a" : "span");
+        if (needsAuth) {
+          chip.setAttribute("href", "/workspace#mcps");
+        }
+        chip.className = `app-chip${needsAuth ? " is-unauth" : ""}`;
+        const label = needsAuth ? "Sign in required" : app.permission;
+        chip.innerHTML = `<strong>${app.name}</strong> <span class="app-perm">${label}</span>`;
         connectedAppsEl.appendChild(chip);
       }
+    }
+  }
+
+  async function syncLiveOrgProfiles() {
+    try {
+      const res = await fetch("/org/profiles");
+      if (!res.ok) return;
+      const data = await res.json();
+      if (!Array.isArray(data.profiles)) return;
+      for (const live of data.profiles) {
+        const local = ORG_CONFIGS[live.org_id];
+        if (local && Array.isArray(live.apps_detail)) {
+          local.apps = live.apps_detail.map((a) => ({
+            id: a.id,
+            name: a.name,
+            authenticated: a.authenticated,
+            permission: a.access_level === "read_only" ? "Read-only" : "Drafts allowed",
+          }));
+        }
+      }
+      state = cloneOrgState(activeOrgKey);
+      renderOrgContext();
+    } catch (_err) {
+      // Uses local org defaults when opened offline.
     }
   }
 
@@ -322,6 +351,10 @@
         bullets.appendChild(li);
       }
 
+      const whyDetails = document.createElement("details");
+      whyDetails.className = "decision-why";
+      whyDetails.innerHTML = `<summary>Why we prepared this (${card.app})</summary><p>${card.confidence}. ${card.undoNote}.</p>`;
+
       const actions = document.createElement("div");
       actions.className = "card-actions";
 
@@ -347,7 +380,7 @@
       declineBtn.addEventListener("click", () => decideCard(card.request_id, "decline"));
 
       actions.append(approveBtn, alwaysBtn, declineBtn);
-      article.append(top, heading, conf, diff, bullets, actions);
+      article.append(top, heading, conf, diff, bullets, whyDetails, actions);
       cardsContainer.appendChild(article);
     }
   }
@@ -448,4 +481,5 @@
   renderOrgContext();
   renderApprovals();
   renderOutcomes();
+  void syncLiveOrgProfiles();
 })();

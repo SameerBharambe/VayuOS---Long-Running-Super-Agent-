@@ -486,6 +486,34 @@ a {
   color: var(--color-teal);
 }
 
+.app-chip.is-unauth {
+  border-color: var(--color-amber);
+  background: #fcf2e1;
+}
+
+.app-chip.is-unauth .app-perm {
+  color: var(--color-amber);
+}
+
+.decision-why {
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  border: 1px dashed var(--hairline);
+  border-radius: 6px;
+  font-size: 0.83rem;
+  color: var(--color-slate);
+}
+
+.decision-why summary {
+  cursor: pointer;
+  font-weight: 500;
+  color: var(--color-obsidian);
+}
+
+.decision-why p {
+  margin: 6px 0 0;
+}
+
 .decision-title {
   margin: 4px 0 4px;
   font-size: 1.05rem;

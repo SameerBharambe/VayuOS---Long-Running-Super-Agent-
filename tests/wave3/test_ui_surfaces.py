@@ -282,10 +282,24 @@ def test_figma_config_and_interactive_workspace_apis() -> None:
 
     auth_res = client.post(
         "/workspace/mcps/auth",
-        json={"mcp_id": "netlify", "action": "connect", "access_level": "action_scoped"},
+        json={
+            "mcp_id": "netlify",
+            "action": "connect",
+            "access_level": "action_scoped",
+            "account_label": "nova-deploy-bot",
+            "org_id": "nova-engineering",
+        },
     )
     assert auth_res.status_code == 200
     assert auth_res.json()["mcp"]["authenticated"] is True
+
+    org_res = client.get("/org/profiles")
+    assert org_res.status_code == 200
+    profiles = {p["org_id"]: p for p in org_res.json()["profiles"]}
+    assert "slack" not in profiles["acme-finance"]["connected_mcps"]
+    assert "slack" not in profiles["nova-engineering"]["connected_mcps"]
+    assert profiles["acme-finance"]["connected_mcps"] == ["quickbooks", "stripe", "google-workspace"]
+    assert any(a["id"] == "netlify" and a["authenticated"] is True for a in profiles["nova-engineering"]["apps_detail"])
 
     files_res = client.get("/workspace/files")
     assert files_res.status_code == 200

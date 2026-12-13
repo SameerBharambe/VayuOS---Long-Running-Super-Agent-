@@ -245,21 +245,27 @@
         <p class="wb-sub">${m.category} · ${statusText}</p>
         <p class="wb-sub">Tools: ${(m.tools || []).join(", ")}</p>
       `;
-      const btnRow = document.createElement("div");
-      btnRow.className = "wb-card-actions";
-      const authBtn = document.createElement("button");
-      authBtn.type = "button";
-      authBtn.className = "btn-ws-primary";
-      authBtn.textContent = m.authenticated ? "Disconnect" : "Authenticate OAuth";
-      authBtn.addEventListener("click", async () => {
+
+      const controls = document.createElement("div");
+      controls.className = "wb-card-actions";
+      controls.style.display = "flex";
+      controls.style.gap = "8px";
+      controls.style.flexWrap = "wrap";
+
+      const scopeSel = document.createElement("select");
+      scopeSel.className = "topbar-select";
+      scopeSel.innerHTML = `
+        <option value="read_only"${m.access_level === "read_only" ? " selected" : ""}>Read-Only</option>
+        <option value="action_scoped"${m.access_level === "action_scoped" ? " selected" : ""}>Can Act (Scoped)</option>
+      `;
+      scopeSel.addEventListener("change", async () => {
         const res = await fetch("/workspace/mcps/auth", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             mcp_id: m.mcp_id,
-            action: m.authenticated ? "disconnect" : "connect",
-            access_level: m.access_level || "action_scoped",
-            account_label: `${m.mcp_id}-oauth-user`,
+            action: "set_scope",
+            access_level: scopeSel.value,
           }),
         });
         if (res.ok) {
@@ -267,8 +273,37 @@
           renderMcps(out.mcps || []);
         }
       });
-      btnRow.appendChild(authBtn);
-      card.appendChild(btnRow);
+
+      const acctInput = document.createElement("input");
+      acctInput.type = "text";
+      acctInput.className = "term-input";
+      acctInput.style.minWidth = "130px";
+      acctInput.placeholder = "team account / token label";
+      acctInput.value = m.account_label || `${m.mcp_id}@org.co`;
+
+      const authBtn = document.createElement("button");
+      authBtn.type = "button";
+      authBtn.className = "btn-ws-primary";
+      authBtn.textContent = m.authenticated ? "Disconnect" : "Authenticate & Enable";
+      authBtn.addEventListener("click", async () => {
+        const res = await fetch("/workspace/mcps/auth", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            mcp_id: m.mcp_id,
+            action: m.authenticated ? "disconnect" : "connect",
+            access_level: scopeSel.value,
+            account_label: acctInput.value.trim() || `${m.mcp_id}-oauth-user`,
+          }),
+        });
+        if (res.ok) {
+          const out = await res.json();
+          renderMcps(out.mcps || []);
+        }
+      });
+
+      controls.append(scopeSel, acctInput, authBtn);
+      card.appendChild(controls);
       grid.appendChild(card);
     });
   }

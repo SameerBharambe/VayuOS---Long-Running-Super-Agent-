@@ -171,6 +171,7 @@ class McpAuthRequest(BaseModel):
     action: str = Field(..., pattern="^(connect|disconnect|set_scope)$")
     access_level: str = Field(default="read_only", pattern="^(read_only|action_scoped)$")
     account_label: str = Field(default="team-oauth-verified", min_length=1, max_length=120)
+    org_id: str | None = Field(default=None, max_length=64)
 
 
 class TerminalExecRequest(BaseModel):
@@ -401,6 +402,28 @@ def _default_mcp_catalog() -> list[dict[str, Any]]:
             "transport": "stdio://bridge.mcp_rpc_server",
             "tools": ["lsp_symbols", "headroom_compress", "taint_inspect"],
         },
+        {
+            "mcp_id": "slack",
+            "name": "Slack Workspace Channels",
+            "category": "Messaging",
+            "auth_required": True,
+            "authenticated": False,
+            "account_label": None,
+            "access_level": "read_only",
+            "transport": "mcp://slack",
+            "tools": ["read_channel_threads", "post_digest_draft"],
+        },
+        {
+            "mcp_id": "linear",
+            "name": "Linear Issues & Cycles",
+            "category": "Engineering",
+            "auth_required": True,
+            "authenticated": False,
+            "account_label": None,
+            "access_level": "read_only",
+            "transport": "mcp://linear",
+            "tools": ["list_cycle_issues", "stage_issue_update"],
+        },
     ]
 
 
@@ -544,10 +567,33 @@ def create_ui_router(
     mcp_catalog: dict[str, dict[str, Any]] = {
         str(item["mcp_id"]): dict(item) for item in _default_mcp_catalog()
     }
+    org_state: list[dict[str, Any]] = [
+        {**profile, "connected_mcps": list(profile["connected_mcps"])}
+        for profile in _DEFAULT_ORG_PROFILES
+    ]
+
+    def _enriched_org_profiles() -> list[dict[str, Any]]:
+        enriched: list[dict[str, Any]] = []
+        for prof in org_state:
+            apps: list[dict[str, Any]] = []
+            for mcp_id in prof["connected_mcps"]:
+                entry = mcp_catalog.get(mcp_id)
+                if entry is not None:
+                    apps.append(
+                        {
+                            "id": mcp_id,
+                            "name": entry["name"],
+                            "authenticated": bool(entry.get("authenticated", False)),
+                            "access_level": str(entry.get("access_level", "read_only")),
+                            "account_label": entry.get("account_label"),
+                        }
+                    )
+            enriched.append({**prof, "apps_detail": apps})
+        return enriched
 
     @router.get("/org/profiles")
     async def list_org_profiles() -> dict[str, Any]:
-        return {"profiles": _DEFAULT_ORG_PROFILES}
+        return {"profiles": _enriched_org_profiles()}
 
     @router.get("/workspace/state")
     async def get_workspace_state() -> dict[str, Any]:
@@ -555,7 +601,7 @@ def create_ui_router(
             "sessions": _CONNECTED_SESSIONS,
             "models": _load_litellm_models(),
             "mcps": list(mcp_catalog.values()),
-            "org_profiles": _DEFAULT_ORG_PROFILES,
+            "org_profiles": _enriched_org_profiles(),
             "technology": _TECHNOLOGY_STACK,
             "shortcuts": {
                 "windows": {
@@ -589,12 +635,20 @@ def create_ui_router(
             entry["authenticated"] = True
             entry["account_label"] = payload.account_label
             entry["access_level"] = payload.access_level
+            if payload.org_id:
+                for prof in org_state:
+                    if prof["org_id"] == payload.org_id and payload.mcp_id not in prof["connected_mcps"]:
+                        prof["connected_mcps"].append(payload.mcp_id)
         elif payload.action == "disconnect":
             entry["authenticated"] = False
             entry["account_label"] = None
         elif payload.action == "set_scope":
             entry["access_level"] = payload.access_level
-        return {"mcp": entry, "mcps": list(mcp_catalog.values())}
+        return {
+            "mcp": entry,
+            "mcps": list(mcp_catalog.values()),
+            "org_profiles": _enriched_org_profiles(),
+        }
 
     @router.get("/workspace/files")
     async def list_workspace_files() -> dict[str, Any]:
