@@ -173,7 +173,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             for row in oss_report.suites:
                 print(
                     f"  - {row.suite_id} [{row.cases_evaluated} cases]: "
-                    f"Bare={row.bare_baseline_score} | VayuOS={row.vayuos_harness_score} | {row.delta_summary}"
+                    f"Bare={row.bare_baseline_score} | Advisory={row.advisory_harness_score} "
+                    f"| VayuOS={row.vayuos_harness_score} | {row.delta_summary}"
                 )
             print(f"Note: {oss_report.live_model_note}")
         return 0

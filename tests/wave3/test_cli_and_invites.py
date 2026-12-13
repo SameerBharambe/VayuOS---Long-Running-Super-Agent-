@@ -145,7 +145,7 @@ def test_export_standalone_client_html_has_zero_backend_code_or_secrets(tmp_path
     assert rc == 0
     assert out_file.is_file()
     content = out_file.read_text(encoding="utf-8")
-    assert "What would you like to do?" in content
+    assert "How can I help you today?" in content
     assert 'data-theme="dark"' in content
     assert "https://portal.example.com" in content
     assert "/ui/customer_portal/portal.js" not in content

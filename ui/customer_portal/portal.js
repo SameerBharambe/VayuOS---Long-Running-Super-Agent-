@@ -27,44 +27,52 @@
   const reducedMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
   const darkSchemeQuery = window.matchMedia("(prefers-color-scheme: dark)");
 
+  const appShellEl = document.getElementById("app-shell");
+  const toggleSidebarBtn = document.getElementById("btn-toggle-sidebar");
+  const newChatBtn = document.getElementById("btn-new-chat");
+  const threadListEl = document.getElementById("thread-list");
+  const activeThreadTitleEl = document.getElementById("active-thread-title");
   const sessionBadgeEl = document.getElementById("portal-session-badge");
   const themeToggleBtn = document.getElementById("btn-theme-toggle");
-  const goalForm = document.getElementById("goal-form");
-  const goalInput = document.getElementById("goal-input");
-  const createPlanBtn = document.getElementById("btn-create-plan");
-  const portalStatusEl = document.getElementById("portal-status");
+
+  const chatStageEl = document.getElementById("chat-stage");
+  const threadScrollEl = document.getElementById("thread-scroll");
+  const emptyHeroEl = document.getElementById("empty-hero");
+  const threadMessagesEl = document.getElementById("thread-messages");
   const howToGuide = document.getElementById("how-to-guide");
   const toggleGuideBtn = document.getElementById("btn-toggle-guide");
-  const clarificationPanel = document.getElementById("clarification-panel");
-  const clarificationMessage = document.getElementById("clarification-message");
-  const clarificationQuestionsEl = document.getElementById("clarification-questions");
-  const clarificationForm = document.getElementById("clarification-form");
-  const clarificationInput = document.getElementById("clarification-input");
-  const dismissClarifyBtn = document.getElementById("btn-dismiss-clarify");
-  const connectedAppsCountEl = document.getElementById("connected-apps-count");
-  const workspaceColumnsEl = document.getElementById("workspace-columns");
-  const cardsContainer = document.getElementById("approval-cards");
-  const pendingCountEl = document.getElementById("pending-count");
-  const clearReviewedBtn = document.getElementById("btn-clear-reviewed");
-  const outcomeFeedEl = document.getElementById("outcome-feed");
-  const outcomeCountEl = document.getElementById("outcome-count");
 
+  const goalForm = document.getElementById("goal-form");
+  const goalInput = document.getElementById("goal-input");
+  const fileAttachInput = document.getElementById("file-attach-input");
+  const attachFileBtn = document.getElementById("btn-attach-file");
+  const attachedFilesBar = document.getElementById("attached-files-bar");
+  const createPlanBtn = document.getElementById("btn-create-plan");
+  const starterRowEl = document.getElementById("starter-row");
+  const portalStatusEl = document.getElementById("portal-status");
+
+  const connectedAppsCountEl = document.getElementById("connected-apps-count");
+  const openAppsBtn = document.getElementById("btn-open-apps");
+  const inlineToolsBtn = document.getElementById("btn-inline-tools");
   const appsModal = document.getElementById("apps-modal");
   const appsModalList = document.getElementById("apps-modal-list");
-  const openAppsBtn = document.getElementById("btn-open-apps");
   const closeAppsBtn = document.getElementById("btn-close-apps");
   const appsBackdrop = document.getElementById("apps-modal-backdrop");
 
   const state = {
     tenantId: "customer-workspace",
     apps: [],
-    approvals: [],
-    outcomes: [],
-    pendingClarificationGoal: "",
-    clarifyAnswers: {},
+    attachments: [],
+    threads: [],
+    activeThreadId: null,
     isPlanning: false,
     lastFocusedEl: null,
   };
+
+  if (window.innerWidth <= 780) {
+    appShellEl?.classList.add("is-sidebar-collapsed");
+    toggleSidebarBtn?.setAttribute("aria-expanded", "false");
+  }
 
   function getStoredTheme() {
     try {
@@ -92,8 +100,7 @@
 
   function initTheme() {
     const saved = getStoredTheme();
-    const initial = saved || (darkSchemeQuery.matches ? "dark" : "light");
-    applyTheme(initial);
+    applyTheme(saved || (darkSchemeQuery.matches ? "dark" : "light"));
 
     themeToggleBtn?.addEventListener("click", () => {
       const current = document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
@@ -101,15 +108,13 @@
       try {
         window.localStorage.setItem(THEME_STORAGE_KEY, next);
       } catch (_err) {
-        // Ignore storage restrictions.
+        // Ignore storage error.
       }
       applyTheme(next);
     });
 
     darkSchemeQuery.addEventListener("change", (ev) => {
-      if (!getStoredTheme()) {
-        applyTheme(ev.matches ? "dark" : "light");
-      }
+      if (!getStoredTheme()) applyTheme(ev.matches ? "dark" : "light");
     });
 
     window.addEventListener("storage", (ev) => {
@@ -130,54 +135,118 @@
     portalStatusEl.hidden = false;
   }
 
+  function formatBytes(bytes) {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
   function getConnectedApps() {
-    return state.apps.filter((app) => app.connected);
+    return state.apps.filter((a) => a.connected);
   }
 
   function updateConnectedCount() {
-    const connected = getConnectedApps();
     if (connectedAppsCountEl) {
-      connectedAppsCountEl.textContent = state.apps.length > 0 ? `${connected.length} free` : "—";
+      connectedAppsCountEl.textContent = state.apps.length > 0 ? String(getConnectedApps().length) : "—";
     }
   }
 
-  function syncColumnsVisibility() {
-    if (!workspaceColumnsEl) return;
-    const hasItems = state.approvals.length > 0 || state.outcomes.length > 0;
-    workspaceColumnsEl.dataset.hasItems = hasItems ? "true" : "false";
+  function getActiveThread() {
+    return state.threads.find((t) => t.id === state.activeThreadId) || null;
   }
 
-  function renderAppsModal() {
-    if (!appsModalList) return;
-    appsModalList.innerHTML = "";
-    for (const app of state.apps) {
-      const row = document.createElement("div");
-      row.className = "app-row";
+  function ensureActiveThread(initialTitle) {
+    let thread = getActiveThread();
+    if (!thread) {
+      thread = {
+        id: `thr-${Date.now()}`,
+        title: (initialTitle || "New task").slice(0, 42),
+        messages: [],
+      };
+      state.threads.unshift(thread);
+      state.activeThreadId = thread.id;
+    }
+    return thread;
+  }
 
-      const info = document.createElement("div");
-      const title = document.createElement("strong");
-      title.textContent = app.name;
-      const meta = document.createElement("span");
-      meta.className = "app-row-meta";
-      meta.textContent = `${app.category} · ${app.permission_label}`;
-      info.append(title, meta);
+  function renderAttachments() {
+    if (!attachedFilesBar) return;
+    attachedFilesBar.innerHTML = "";
+    if (state.attachments.length === 0) {
+      attachedFilesBar.hidden = true;
+      return;
+    }
+    attachedFilesBar.hidden = false;
+    state.attachments.forEach((fileObj, idx) => {
+      const chip = document.createElement("span");
+      chip.className = "attached-file-chip";
+      const lbl = document.createElement("span");
+      lbl.textContent = `${fileObj.name} (${formatBytes(fileObj.size_bytes)})`;
+      const removeBtn = document.createElement("button");
+      removeBtn.type = "button";
+      removeBtn.className = "btn-remove-file";
+      removeBtn.setAttribute("aria-label", `Remove ${fileObj.name}`);
+      removeBtn.textContent = "×";
+      removeBtn.addEventListener("click", () => {
+        state.attachments.splice(idx, 1);
+        renderAttachments();
+      });
+      chip.append(lbl, removeBtn);
+      attachedFilesBar.appendChild(chip);
+    });
+  }
 
-      const toggleBtn = document.createElement("button");
-      toggleBtn.type = "button";
-      if (app.auto_builtin) {
-        toggleBtn.className = "header-btn";
-        toggleBtn.textContent = "Auto-ready ($0)";
-        toggleBtn.disabled = true;
-      } else {
-        toggleBtn.className = app.connected ? "header-btn" : "header-btn header-btn-primary";
-        toggleBtn.textContent = app.connected ? "Disconnect" : "Allow ($0)";
-        toggleBtn.addEventListener("click", () => {
-          void toggleAppConnection(app.id, !app.connected);
-        });
+  async function addAttachedFiles(fileList) {
+    const incoming = Array.from(fileList || []).slice(0, 5 - state.attachments.length);
+    for (const f of incoming) {
+      let preview = "";
+      const textLike =
+        f.type.startsWith("text/") ||
+        /\.(txt|md|csv|json|py|js|ts|html|css)$/i.test(f.name);
+      if (textLike && f.size <= 512_000) {
+        try {
+          preview = (await f.text()).slice(0, 3500);
+        } catch (_err) {
+          preview = "";
+        }
       }
+      state.attachments.push({
+        name: f.name,
+        mime_type: f.type || "application/octet-stream",
+        size_bytes: f.size || 0,
+        text_preview: preview,
+      });
+    }
+    renderAttachments();
+    if (incoming.length > 0) {
+      showStatus(`Attached ${incoming.map((x) => x.name).join(", ")}. Tell VayuOS what you want or click Send.`);
+    }
+  }
 
-      row.append(info, toggleBtn);
-      appsModalList.appendChild(row);
+  function renderThreadList() {
+    if (!threadListEl) return;
+    threadListEl.innerHTML = "";
+    if (state.threads.length === 0) {
+      const empty = document.createElement("li");
+      empty.className = "sidebar-empty";
+      empty.textContent = "No tasks yet";
+      threadListEl.appendChild(empty);
+      return;
+    }
+    for (const thread of state.threads) {
+      const li = document.createElement("li");
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `thread-item-btn${thread.id === state.activeThreadId ? " is-active" : ""}`;
+      btn.textContent = thread.title;
+      btn.addEventListener("click", () => {
+        state.activeThreadId = thread.id;
+        showStatus("");
+        renderConversation();
+        renderThreadList();
+      });
+      li.appendChild(btn);
+      threadListEl.appendChild(li);
     }
   }
 
@@ -191,16 +260,11 @@
         const res = await fetch(apiUrl("/portal/apps/connect"), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            app_id: appId,
-            connected: shouldConnect,
-          }),
+          body: JSON.stringify({ app_id: appId, connected: shouldConnect }),
         });
         if (res.ok) {
           const data = await res.json();
-          if (Array.isArray(data.apps)) {
-            state.apps = data.apps;
-          }
+          if (Array.isArray(data.apps)) state.apps = data.apps;
         }
       } catch (_err) {
         state.apps = state.apps.map((app) =>
@@ -210,15 +274,17 @@
     }
 
     const nowConnectedIds = new Set(getConnectedApps().map((a) => a.id));
-    for (const card of state.approvals) {
-      if (Array.isArray(card.missing_apps)) {
-        card.missing_apps = card.missing_apps.filter((m) => !nowConnectedIds.has(m.id));
+    for (const thread of state.threads) {
+      for (const msg of thread.messages) {
+        if (msg.card && Array.isArray(msg.card.missing_apps)) {
+          msg.card.missing_apps = msg.card.missing_apps.filter((m) => !nowConnectedIds.has(m.id));
+        }
       }
     }
     updateConnectedCount();
     renderAppsModal();
-    renderApprovals();
-    showStatus(shouldConnect ? "App connected with draft-only limits." : "App disconnected.");
+    renderConversation();
+    showStatus(shouldConnect ? "Connected with draft-only permissions." : "Disconnected.");
   }
 
   async function loadPortalApps() {
@@ -232,12 +298,10 @@
       const res = await fetch(apiUrl("/portal/apps"));
       if (res.ok) {
         const data = await res.json();
-        if (Array.isArray(data.apps)) {
-          state.apps = data.apps;
-        }
+        if (Array.isArray(data.apps)) state.apps = data.apps;
       }
     } catch (_err) {
-      // Keeps offline label honest (`—`).
+      // Keeps count `—` when server is unreachable.
     }
     updateConnectedCount();
     renderAppsModal();
@@ -252,11 +316,11 @@
       if (data.locked_org_id) {
         state.tenantId = data.locked_org_id;
         if (sessionBadgeEl && Array.isArray(data.profiles) && data.profiles[0]?.name) {
-          sessionBadgeEl.textContent = `${data.profiles[0].name} · Private Session`;
+          sessionBadgeEl.textContent = data.profiles[0].name;
         }
       }
     } catch (_err) {
-      // Default open label remains visible.
+      // Keeps clean default badge.
     }
   }
 
@@ -279,18 +343,14 @@
           ttl_seconds: 300,
         }),
       });
-      if (res.ok || res.status === 409) {
-        card.registered = true;
-      }
+      if (res.ok || res.status === 409) card.registered = true;
     } catch (_err) {
       // Offline preview fallback.
     }
   }
 
-  async function decideCard(cardId, decisionMode) {
-    const card = state.approvals.find((item) => item.request_id === cardId);
+  async function decideCard(card, decisionMode) {
     if (!card || card.status !== "pending") return;
-
     const approved = decisionMode !== "decline";
     await ensureRegistered(card);
 
@@ -314,440 +374,485 @@
     }
 
     card.status = approved ? "approved" : "rejected";
-    state.outcomes.unshift({
-      id: `out-${Date.now()}`,
-      app: card.app_label,
-      status: approved ? (decisionMode === "always" ? "allowed rule" : "draft ready") : "declined",
-      summary: approved ? card.after_text : `Declined: ${card.title}`,
-      synced: syncedRemote,
-      time: "Just now",
-      undone: false,
-      fresh: !reducedMotionQuery.matches,
-    });
-
-    showStatus(approved ? "Approved in draft mode. Undo anytime in Recent Activity." : "Plan declined.");
-    renderApprovals();
-    renderOutcomes();
+    card.synced = syncedRemote;
+    card.undone = false;
+    showStatus(approved ? "Approved in draft mode. Click Undo anytime to revert." : "Declined.");
+    renderConversation();
   }
 
-  function renderClarification(data, originalGoal) {
-    if (!clarificationPanel || !clarificationQuestionsEl || !clarificationMessage) return;
-    state.pendingClarificationGoal = originalGoal;
-    state.clarifyAnswers = {};
-    clarificationMessage.textContent = data.message || "Tell us a quick detail so the plan fits cleanly.";
-    clarificationQuestionsEl.innerHTML = "";
+  function renderAppsModal() {
+    if (!appsModalList) return;
+    appsModalList.innerHTML = "";
+    for (const app of state.apps) {
+      const row = document.createElement("div");
+      row.className = "app-row";
 
-    const questions = data.clarifying_questions || [];
-    questions.forEach((q, idx) => {
-      const qKey = q.id || `q-${idx}`;
-      const block = document.createElement("div");
-      block.className = "clarify-q-block";
+      const info = document.createElement("div");
+      const title = document.createElement("strong");
+      title.textContent = app.name;
+      const meta = document.createElement("span");
+      meta.className = "app-row-meta";
+      meta.textContent = `${app.category} · ${app.permission_label}`;
+      info.append(title, meta);
 
-      const label = document.createElement("p");
-      label.textContent = q.question;
-      block.appendChild(label);
-
-      const chipsWrap = document.createElement("div");
-      chipsWrap.className = "clarify-chips";
-      for (const ans of q.quick_answers || []) {
-        const chip = document.createElement("button");
-        chip.type = "button";
-        chip.className = "clarify-chip";
-        chip.textContent = ans;
-        chip.setAttribute("aria-pressed", "false");
-        chip.addEventListener("click", () => {
-          const already = state.clarifyAnswers[qKey] === ans;
-          if (already) {
-            delete state.clarifyAnswers[qKey];
-          } else {
-            state.clarifyAnswers[qKey] = ans;
-          }
-          chipsWrap.querySelectorAll(".clarify-chip").forEach((btn) => {
-            const active = btn.textContent === state.clarifyAnswers[qKey];
-            btn.classList.toggle("is-selected", active);
-            btn.setAttribute("aria-pressed", String(active));
-          });
+      const toggleBtn = document.createElement("button");
+      toggleBtn.type = "button";
+      if (app.auto_builtin) {
+        toggleBtn.className = "icon-action-btn";
+        toggleBtn.textContent = "Auto-ready ($0)";
+        toggleBtn.disabled = true;
+      } else {
+        toggleBtn.className = app.connected ? "icon-action-btn" : "btn-approve";
+        toggleBtn.textContent = app.connected ? "Disconnect" : "Allow ($0)";
+        toggleBtn.addEventListener("click", () => {
+          void toggleAppConnection(app.id, !app.connected);
         });
-        chipsWrap.appendChild(chip);
       }
-      block.appendChild(chipsWrap);
-      clarificationQuestionsEl.appendChild(block);
-    });
 
-    clarificationPanel.hidden = false;
-    clarificationInput?.focus();
+      row.append(info, toggleBtn);
+      appsModalList.appendChild(row);
+    }
   }
 
-  function hideClarification() {
-    if (clarificationPanel) clarificationPanel.hidden = true;
-    if (clarificationInput) clarificationInput.value = "";
-    state.pendingClarificationGoal = "";
-    state.clarifyAnswers = {};
+  function renderConversation() {
+    const thread = getActiveThread();
+    const hasMessages = Boolean(thread && thread.messages.length > 0);
+    if (chatStageEl) chatStageEl.dataset.hasThread = hasMessages ? "true" : "false";
+    if (emptyHeroEl) emptyHeroEl.hidden = hasMessages;
+    if (starterRowEl) starterRowEl.hidden = hasMessages;
+    if (activeThreadTitleEl) {
+      activeThreadTitleEl.textContent = thread ? thread.title : "New task";
+    }
+    if (!threadMessagesEl) return;
+
+    threadMessagesEl.innerHTML = "";
+    threadMessagesEl.hidden = !hasMessages;
+    if (!thread) return;
+
+    for (const msg of thread.messages) {
+      if (msg.role === "user") {
+        const wrap = document.createElement("div");
+        wrap.className = "msg-user-wrap";
+        if (msg.attachments && msg.attachments.length > 0) {
+          const filesDiv = document.createElement("div");
+          filesDiv.className = "msg-user-files";
+          for (const f of msg.attachments) {
+            const chip = document.createElement("span");
+            chip.className = "attached-file-chip";
+            chip.textContent = `${f.name} (${formatBytes(f.size_bytes)})`;
+            filesDiv.appendChild(chip);
+          }
+          wrap.appendChild(filesDiv);
+        }
+        const bubble = document.createElement("div");
+        bubble.className = "msg-user-bubble";
+        bubble.textContent = msg.text;
+        wrap.appendChild(bubble);
+        threadMessagesEl.appendChild(wrap);
+        continue;
+      }
+
+      const turn = document.createElement("div");
+      turn.className = "msg-assistant-turn";
+
+      if (msg.prose) {
+        const p = document.createElement("p");
+        p.className = "assistant-prose";
+        p.textContent = msg.prose;
+        turn.appendChild(p);
+      }
+
+      if (msg.clarification) {
+        const c = msg.clarification;
+        const box = document.createElement("div");
+        box.className = "clarify-card";
+
+        c.questions.forEach((q, idx) => {
+          const qKey = q.id || `q-${idx}`;
+          const block = document.createElement("div");
+          block.className = "clarify-q-block";
+          const lbl = document.createElement("p");
+          lbl.textContent = q.question;
+          block.appendChild(lbl);
+
+          const chips = document.createElement("div");
+          chips.className = "clarify-chips";
+          for (const ans of q.quick_answers || []) {
+            const chip = document.createElement("button");
+            chip.type = "button";
+            chip.className = `clarify-chip${c.selected[qKey] === ans ? " is-selected" : ""}`;
+            chip.textContent = ans;
+            chip.setAttribute("aria-pressed", String(c.selected[qKey] === ans));
+            chip.disabled = Boolean(c.resolved);
+            chip.addEventListener("click", () => {
+              if (c.resolved) return;
+              if (c.selected[qKey] === ans) {
+                delete c.selected[qKey];
+              } else {
+                c.selected[qKey] = ans;
+              }
+              renderConversation();
+            });
+            chips.appendChild(chip);
+          }
+          block.appendChild(chips);
+          box.appendChild(block);
+        });
+
+        if (!c.resolved) {
+          const row = document.createElement("div");
+          row.className = "clarify-inline-row";
+          const customInput = document.createElement("input");
+          customInput.type = "text";
+          customInput.className = "clarify-input";
+          customInput.placeholder = "Add any custom details (optional)...";
+          customInput.value = c.customText || "";
+          customInput.addEventListener("input", () => {
+            c.customText = customInput.value;
+          });
+
+          const finishBtn = document.createElement("button");
+          finishBtn.type = "button";
+          finishBtn.className = "btn-finish-clarify";
+          finishBtn.textContent = "Continue";
+          finishBtn.addEventListener("click", () => {
+            const chosen = Object.values(c.selected);
+            const extra = (customInput.value || "").trim();
+            const combined = [...chosen, ...(extra ? [extra] : [])];
+            if (combined.length === 0) {
+              showStatus("Pick an option or type a quick answer first.");
+              customInput.focus();
+              return;
+            }
+            c.resolved = true;
+            void submitGoalPlan(c.originalGoal, combined.join("; "), c.attachments || [], true);
+          });
+          row.append(customInput, finishBtn);
+          box.appendChild(row);
+        }
+        turn.appendChild(box);
+      }
+
+      if (msg.card) {
+        const card = msg.card;
+        const article = document.createElement("article");
+        article.className = "artifact-card";
+        if (card.status === "approved") article.classList.add("is-decided");
+        if (card.status === "rejected") article.classList.add("is-rejected");
+
+        const head = document.createElement("div");
+        head.className = "artifact-head";
+        const appTag = document.createElement("span");
+        appTag.className = "tool-tag";
+        appTag.textContent = `${card.app_label} · $0 free tools`;
+
+        const statusEl = document.createElement("span");
+        statusEl.className = "risk-tag";
+        if (card.status === "approved") {
+          statusEl.classList.add("is-approved");
+          statusEl.textContent = card.undone ? "UNDONE" : "APPROVED";
+        } else if (card.status === "rejected") {
+          statusEl.classList.add("is-rejected");
+          statusEl.textContent = "DECLINED";
+        } else {
+          statusEl.textContent = "READY TO REVIEW";
+        }
+        head.append(appTag, statusEl);
+
+        const titleEl = document.createElement("h3");
+        titleEl.className = "artifact-title";
+        titleEl.textContent = card.title;
+
+        const diff = document.createElement("div");
+        diff.className = "decision-diff";
+        const beforeBox = document.createElement("div");
+        beforeBox.innerHTML = '<span class="diff-label">Before</span>';
+        const beforeP = document.createElement("p");
+        beforeP.textContent = card.before_text;
+        beforeBox.appendChild(beforeP);
+
+        const afterBox = document.createElement("div");
+        afterBox.innerHTML = '<span class="diff-label">Planned Change</span>';
+        const afterP = document.createElement("p");
+        afterP.textContent = card.undone ? `Reverted draft: ${card.after_text}` : card.after_text;
+        afterBox.appendChild(afterP);
+        diff.append(beforeBox, afterBox);
+
+        article.append(head, titleEl, diff);
+
+        if (Array.isArray(card.missing_apps) && card.missing_apps.length > 0 && card.status === "pending") {
+          const banner = document.createElement("div");
+          banner.className = "missing-apps-banner";
+          const msgSpan = document.createElement("span");
+          msgSpan.textContent = "Allow live account sync only if needed:";
+          const btns = document.createElement("div");
+          btns.className = "missing-connect-btns";
+          for (const missingApp of card.missing_apps) {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "btn-connect-inline";
+            btn.textContent = `Allow ${missingApp.name}`;
+            btn.addEventListener("click", () => {
+              void toggleAppConnection(missingApp.id, true);
+            });
+            btns.appendChild(btn);
+          }
+          banner.append(msgSpan, btns);
+          article.appendChild(banner);
+        }
+
+        const details = document.createElement("details");
+        details.className = "artifact-steps";
+        details.open = Boolean(card.stepsOpen);
+        details.addEventListener("toggle", () => {
+          card.stepsOpen = details.open;
+        });
+        const summary = document.createElement("summary");
+        summary.textContent = `Steps & safety guarantee (${(card.steps || []).length} steps)`;
+        const ul = document.createElement("ol");
+        ul.className = "ste-bullets";
+        for (const s of (card.steps || []).slice(0, 5)) {
+          const li = document.createElement("li");
+          li.textContent = s;
+          ul.appendChild(li);
+        }
+        const whyP = document.createElement("p");
+        whyP.className = "artifact-why-note";
+        whyP.textContent = `${card.why_summary} ${card.undo_note}.`;
+        details.append(summary, ul, whyP);
+        article.appendChild(details);
+
+        const actions = document.createElement("div");
+        actions.className = "card-actions";
+        if (card.status === "pending") {
+          const approveBtn = document.createElement("button");
+          approveBtn.type = "button";
+          approveBtn.className = "btn-approve";
+          approveBtn.textContent = "Approve & Run";
+          approveBtn.addEventListener("click", () => void decideCard(card, "once"));
+
+          const declineBtn = document.createElement("button");
+          declineBtn.type = "button";
+          declineBtn.className = "btn-reject";
+          declineBtn.textContent = "Decline";
+          declineBtn.addEventListener("click", () => void decideCard(card, "decline"));
+
+          const alwaysBtn = document.createElement("button");
+          alwaysBtn.type = "button";
+          alwaysBtn.className = "btn-always";
+          alwaysBtn.textContent = "Always allow drafts";
+          alwaysBtn.addEventListener("click", () => void decideCard(card, "always"));
+
+          actions.append(approveBtn, declineBtn, alwaysBtn);
+        } else if (card.status === "approved") {
+          const undoBtn = document.createElement("button");
+          undoBtn.type = "button";
+          undoBtn.className = "btn-undo";
+          undoBtn.textContent = card.undone ? "Restore" : "Undo";
+          undoBtn.addEventListener("click", () => {
+            card.undone = !card.undone;
+            showStatus(card.undone ? "Draft action reverted." : "Draft action restored.");
+            renderConversation();
+          });
+          actions.appendChild(undoBtn);
+        }
+        article.appendChild(actions);
+        turn.appendChild(article);
+      }
+
+      threadMessagesEl.appendChild(turn);
+    }
+
+    if (threadScrollEl) {
+      threadScrollEl.scrollTop = threadScrollEl.scrollHeight;
+    }
   }
 
-  async function submitGoalPlan(goalText, clarificationText = "") {
+  async function submitGoalPlan(
+    goalText,
+    clarificationText = "",
+    attachmentsOverride = null,
+    fromClarification = false
+  ) {
     const cleanGoal = goalText.trim();
-    if (!cleanGoal || state.isPlanning) return;
-
-    const normalizedGoal = cleanGoal.toLowerCase();
-    const existingPending = state.approvals.find(
-      (item) =>
-        item.status === "pending" &&
-        (item.raw_goal || item.title || "").toLowerCase() === normalizedGoal
-    );
-    if (existingPending && !clarificationText) {
-      showStatus("That plan is already waiting below.");
-      const existingEl = cardsContainer?.querySelector(`[data-request-id="${existingPending.request_id}"]`);
-      if (existingEl instanceof HTMLElement) {
-        existingEl.classList.add("is-highlighted");
-        existingEl.scrollIntoView({ behavior: reducedMotionQuery.matches ? "auto" : "smooth", block: "nearest" });
-        window.setTimeout(() => existingEl.classList.remove("is-highlighted"), 1200);
+    const activeAttachments =
+      attachmentsOverride !== null ? attachmentsOverride : state.attachments.map((a) => ({ ...a }));
+    if ((!cleanGoal && activeAttachments.length === 0) || state.isPlanning) {
+      if (!state.isPlanning) {
+        showStatus("Write a message or attach a file first.");
+        goalInput?.focus();
       }
       return;
     }
+
+    const displayUserText = fromClarification
+      ? clarificationText
+      : cleanGoal || `Attached ${activeAttachments.map((a) => a.name).join(", ")}`;
+    const thread = ensureActiveThread(displayUserText);
+
+    thread.messages.push({
+      role: "user",
+      text: displayUserText,
+      attachments: fromClarification ? [] : activeAttachments,
+    });
+    if (!fromClarification) {
+      if (goalInput) {
+        goalInput.value = "";
+        goalInput.style.height = "auto";
+      }
+      state.attachments = [];
+      renderAttachments();
+    }
+    renderThreadList();
+    renderConversation();
 
     showStatus("");
     state.isPlanning = true;
-    if (createPlanBtn) {
-      createPlanBtn.disabled = true;
-      createPlanBtn.textContent = "Preparing...";
-    }
+    if (createPlanBtn) createPlanBtn.disabled = true;
 
     try {
+      let data;
       if (STANDALONE_FILE_MODE) {
-        const words = cleanGoal.split(/\s+/).filter(Boolean);
-        if (words.length < 4 && !clarificationText) {
-          renderClarification(
-            {
-              message: "A quick detail will help build a safe, accurate plan for you.",
-              clarifying_questions: [
-                {
-                  id: "scope",
-                  question: "What kind of task or project should VayuOS help with?",
-                  quick_answers: [
-                    "Build or update a software or web project",
-                    "Organize research, notes, or spreadsheet data",
-                    "Summarize unread messages & draft replies",
-                  ],
-                },
-                {
-                  id: "delivery",
-                  question: "How should we handle changes once the draft is ready?",
-                  quick_answers: [
-                    "Create a private draft for my review first",
-                    "Read & summarize only without editing anything",
-                  ],
-                },
+        const goalWords = cleanGoal.split(/\s+/).filter(Boolean);
+        const broad =
+          /\b(website|app|project|agent|doc|file)\b/i.test(cleanGoal) &&
+          goalWords.length <= 6 &&
+          !/\b(with|for|and|without|before)\b/i.test(cleanGoal);
+        if ((goalWords.length < 4 || broad || (activeAttachments.length > 0 && goalWords.length < 5)) && !clarificationText) {
+          data = {
+            status: "needs_clarification",
+            message:
+              activeAttachments.length > 0
+                ? `Got ${activeAttachments.map((a) => a.name).join(", ")} — what would you like me to do with it?`
+                : "Before I build that, tell me a couple of specifics so it matches what you want.",
+            clarifying_questions: [
+              {
+                id: "scope",
+                question:
+                  activeAttachments.length > 0
+                    ? `What should VayuOS create from ${activeAttachments[0].name}?`
+                    : "What type of project or outcome do you want?",
+                quick_answers:
+                  activeAttachments.length > 0
+                    ? [
+                        "Summarize key points & action items",
+                        "Analyze rows & flag issues",
+                        "Draft a clean report or reply",
+                      ]
+                    : [
+                        "Personal portfolio or landing page",
+                        "Interactive tracker or data dashboard",
+                        "Python automation script or API tool",
+                      ],
+              },
+              {
+                id: "delivery",
+                question: "How should we handle changes first?",
+                quick_answers: [
+                  "Create a private draft for my review first",
+                  "Read & summarize only without editing anything",
+                ],
+              },
+            ],
+          };
+        } else {
+          const suffix = String(Date.now()).slice(-4);
+          const attNames = activeAttachments.map((a) => a.name);
+          const effectiveTitle = (cleanGoal || `Work on ${attNames.join(", ")}`).slice(0, 72);
+          data = {
+            status: "ready",
+            message: "Here is a safe step-by-step plan ready for your review.",
+            card: {
+              request_id: `plan-${suffix}`,
+              workflow_id: `wf-${suffix}`,
+              tool_name: "workspace.prepare_plan",
+              app_label: attNames.length > 0 ? "File Sandbox" : "Project Sandbox",
+              title: effectiveTitle,
+              before_text: "No external files or accounts touched yet.",
+              after_text: "Prepared a private draft preview ready for your sign-off.",
+              steps: [
+                `Clarified goal: ${effectiveTitle}.`,
+                ...(attNames.length > 0 ? [`Reads attached file(s): ${attNames.join(", ")}.`] : []),
+                "Uses $0 built-in open tools automatically.",
+                "Waits for your approval before finalizing changes.",
               ],
+              why_summary: "Runs in preview mode first.",
+              undo_note: "Cancel or undo anytime",
+              attachments_used: attNames,
+              missing_apps: [],
             },
-            cleanGoal
-          );
-          return;
+          };
         }
-        throw new Error("standalone-local-plan");
+      } else {
+        const res = await fetch(apiUrl("/portal/plan"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            goal: cleanGoal,
+            clarification: clarificationText || null,
+            selected_app_ids: getConnectedApps().map((a) => a.id),
+            attachments: activeAttachments,
+          }),
+        });
+        if (!res.ok) throw new Error("Unable to prepare plan.");
+        data = await res.json();
       }
-      const res = await fetch(apiUrl("/portal/plan"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          goal: cleanGoal,
-          clarification: clarificationText || null,
-          selected_app_ids: getConnectedApps().map((a) => a.id),
-        }),
-      });
-      if (!res.ok) throw new Error("Unable to prepare plan right now.");
-      const data = await res.json();
 
       if (data.status === "needs_clarification") {
-        renderClarification(data, cleanGoal);
-        return;
-      }
-
-      hideClarification();
-      if (data.card) {
+        thread.messages.push({
+          role: "assistant",
+          prose: data.message,
+          clarification: {
+            questions: data.clarifying_questions || [],
+            selected: {},
+            customText: "",
+            originalGoal: cleanGoal,
+            attachments: activeAttachments,
+            resolved: false,
+          },
+        });
+      } else if (data.card) {
         const card = {
           ...data.card,
-          raw_goal: cleanGoal,
           status: "pending",
           registered: false,
-          whyOpen: false,
+          undone: false,
+          stepsOpen: false,
         };
         await ensureRegistered(card);
-        state.approvals.unshift(card);
-        if (goalInput) goalInput.value = "";
-        showStatus("Plan ready below for your review.");
-        renderApprovals();
+        thread.messages.push({
+          role: "assistant",
+          prose: "I’ve prepared a preview plan using free built-in tools. Review the changes below whenever you’re ready.",
+          card,
+        });
       }
+      renderConversation();
     } catch (_err) {
-      hideClarification();
-      const suffix = String(Date.now()).slice(-4);
-      const fallbackCard = {
-        request_id: `plan-${suffix}`,
-        workflow_id: `wf-${suffix}`,
-        tool_name: "workspace.prepare_plan",
-        app_label: "Workspace Draft",
-        raw_goal: cleanGoal,
-        title: cleanGoal.slice(0, 72),
-        confidence_label: "90% match · $0 free tools",
-        before_text: "No external tools or files changed yet.",
-        after_text: "Prepared a clear draft plan waiting for your approval.",
-        steps: [
-          `Goal: ${cleanGoal.slice(0, 80)}.`,
-          "Runs strictly in preview draft mode first.",
-          "Waits for your sign-off before making any external updates.",
-          "Lets you cancel or undo anytime.",
-        ],
-        why_summary: "Prepared safely inside local draft mode.",
-        undo_note: "Cancel or undo anytime with one click",
-        missing_apps: [],
-        status: "pending",
-        registered: false,
-      };
-      state.approvals.unshift(fallbackCard);
-      if (goalInput) goalInput.value = "";
-      renderApprovals();
+      thread.messages.push({
+        role: "assistant",
+        prose: "Something went wrong preparing that plan. Try again or add a short detail.",
+      });
+      renderConversation();
     } finally {
       state.isPlanning = false;
-      if (createPlanBtn) {
-        createPlanBtn.disabled = false;
-        createPlanBtn.textContent = "Create Plan";
-      }
+      if (createPlanBtn) createPlanBtn.disabled = false;
     }
   }
 
-  function renderApprovals() {
-    if (!cardsContainer) return;
-    cardsContainer.innerHTML = "";
-    syncColumnsVisibility();
+  toggleSidebarBtn?.addEventListener("click", () => {
+    const collapsed = appShellEl?.classList.toggle("is-sidebar-collapsed");
+    toggleSidebarBtn.setAttribute("aria-expanded", String(!collapsed));
+  });
 
-    const pendingCards = state.approvals.filter((item) => item.status === "pending");
-    const reviewedCards = state.approvals.filter((item) => item.status !== "pending");
-    const orderedCards = [...pendingCards, ...reviewedCards];
-
-    if (pendingCountEl) {
-      pendingCountEl.textContent = pendingCards.length === 0 ? "0 waiting" : `${pendingCards.length} waiting`;
-    }
-    if (clearReviewedBtn) {
-      clearReviewedBtn.hidden = reviewedCards.length === 0;
-    }
-
-    if (orderedCards.length === 0) {
-      const empty = document.createElement("div");
-      empty.className = "empty-state";
-      empty.textContent = "Nothing waiting yet. Tell VayuOS what you want to do above to preview a plan.";
-      cardsContainer.appendChild(empty);
-      return;
-    }
-
-    for (const card of orderedCards) {
-      const article = document.createElement("article");
-      article.className = "approval-card";
-      article.dataset.requestId = card.request_id;
-      if (card.status === "approved") article.classList.add("is-decided");
-      if (card.status === "rejected") article.classList.add("is-rejected");
-
-      const top = document.createElement("div");
-      top.className = "card-top";
-      const appTag = document.createElement("span");
-      appTag.className = "tool-tag";
-      appTag.textContent = card.app_label;
-
-      const rightTags = document.createElement("div");
-      rightTags.className = "card-badges";
-
-      const costTag = document.createElement("span");
-      costTag.className = "cost-pill";
-      costTag.textContent = "$0 free tools";
-
-      const statusEl = document.createElement("span");
-      statusEl.className = "risk-tag";
-      if (card.status === "approved") {
-        statusEl.classList.add("is-approved");
-        statusEl.textContent = "APPROVED";
-      } else if (card.status === "rejected") {
-        statusEl.classList.add("is-rejected");
-        statusEl.textContent = "DECLINED";
-      } else {
-        statusEl.textContent = "READY FOR REVIEW";
-      }
-      rightTags.append(costTag, statusEl);
-      top.append(appTag, rightTags);
-
-      const heading = document.createElement("h3");
-      heading.className = "decision-title";
-      heading.textContent = card.title;
-
-      const conf = document.createElement("p");
-      conf.className = "confidence-line";
-      conf.textContent = card.confidence_label;
-
-      const diff = document.createElement("div");
-      diff.className = "decision-diff";
-
-      const beforeWrap = document.createElement("div");
-      const beforeLbl = document.createElement("span");
-      beforeLbl.className = "diff-label";
-      beforeLbl.textContent = "Before";
-      const beforeP = document.createElement("p");
-      beforeP.textContent = card.before_text;
-      beforeWrap.append(beforeLbl, beforeP);
-
-      const afterWrap = document.createElement("div");
-      const afterLbl = document.createElement("span");
-      afterLbl.className = "diff-label";
-      afterLbl.textContent = "Planned Change";
-      const afterP = document.createElement("p");
-      afterP.textContent = card.after_text;
-      afterWrap.append(afterLbl, afterP);
-      diff.append(beforeWrap, afterWrap);
-
-      article.append(top, heading, conf, diff);
-
-      if (Array.isArray(card.missing_apps) && card.missing_apps.length > 0 && card.status === "pending") {
-        const banner = document.createElement("div");
-        banner.className = "missing-apps-banner";
-        const msg = document.createElement("span");
-        msg.textContent = "Connect only if you want live account sync:";
-        const btns = document.createElement("div");
-        btns.className = "missing-connect-btns";
-        for (const missingApp of card.missing_apps) {
-          const btn = document.createElement("button");
-          btn.type = "button";
-          btn.className = "btn-connect-inline";
-          btn.textContent = `Allow ${missingApp.name}`;
-          btn.addEventListener("click", () => {
-            void toggleAppConnection(missingApp.id, true);
-          });
-          btns.appendChild(btn);
-        }
-        banner.append(msg, btns);
-        article.appendChild(banner);
-      }
-
-      const bullets = document.createElement("ol");
-      bullets.className = "ste-bullets";
-      for (const line of (card.steps || []).slice(0, 5)) {
-        const li = document.createElement("li");
-        li.textContent = line;
-        bullets.appendChild(li);
-      }
-
-      const whyDetails = document.createElement("details");
-      whyDetails.className = "decision-why";
-      whyDetails.open = Boolean(card.whyOpen);
-      whyDetails.addEventListener("toggle", () => {
-        card.whyOpen = whyDetails.open;
-      });
-      const whySum = document.createElement("summary");
-      whySum.textContent = "Why these steps & safety guarantee";
-      const whyBody = document.createElement("p");
-      whyBody.textContent = `${card.why_summary} ${card.undo_note}.`;
-      whyDetails.append(whySum, whyBody);
-
-      const actions = document.createElement("div");
-      actions.className = "card-actions";
-
-      const approveBtn = document.createElement("button");
-      approveBtn.type = "button";
-      approveBtn.className = "btn-approve";
-      approveBtn.textContent = card.status === "approved" ? "Approved" : "Approve once";
-      approveBtn.disabled = card.status !== "pending";
-      approveBtn.addEventListener("click", () => decideCard(card.request_id, "once"));
-
-      const alwaysBtn = document.createElement("button");
-      alwaysBtn.type = "button";
-      alwaysBtn.className = "btn-always";
-      alwaysBtn.textContent = String(card.tool_name || "").includes("draft")
-        ? "Always allow drafts"
-        : "Trust this tool";
-      alwaysBtn.disabled = card.status !== "pending";
-      alwaysBtn.addEventListener("click", () => decideCard(card.request_id, "always"));
-
-      const declineBtn = document.createElement("button");
-      declineBtn.type = "button";
-      declineBtn.className = "btn-reject";
-      declineBtn.textContent = card.status === "rejected" ? "Declined" : "Decline";
-      declineBtn.disabled = card.status !== "pending";
-      declineBtn.addEventListener("click", () => decideCard(card.request_id, "decline"));
-
-      actions.append(approveBtn, declineBtn, alwaysBtn);
-      article.append(bullets, whyDetails, actions);
-      cardsContainer.appendChild(article);
-    }
-  }
-
-  function renderOutcomes() {
-    if (!outcomeFeedEl) return;
-    outcomeFeedEl.innerHTML = "";
-    syncColumnsVisibility();
-
-    const activeDone = state.outcomes.filter((o) => !o.undone && o.status !== "declined").length;
-    const undoneCount = state.outcomes.filter((o) => o.undone).length;
-    if (outcomeCountEl) {
-      outcomeCountEl.textContent = undoneCount > 0
-        ? `${activeDone} completed · ${undoneCount} undone`
-        : `${activeDone} completed`;
-    }
-
-    if (state.outcomes.length === 0) {
-      const empty = document.createElement("li");
-      empty.className = "empty-state";
-      empty.textContent = "Approved actions appear here with one-click Undo.";
-      outcomeFeedEl.appendChild(empty);
-      return;
-    }
-
-    for (const item of state.outcomes) {
-      const li = document.createElement("li");
-      li.className = "outcome-item";
-      if (item.fresh) li.classList.add("is-fresh");
-      if (item.status === "declined" || item.undone) li.classList.add("is-rejected");
-
-      const head = document.createElement("div");
-      head.className = "outcome-head";
-      const appSpan = document.createElement("span");
-      appSpan.textContent = item.app;
-      const timeSpan = document.createElement("span");
-      timeSpan.textContent = item.undone ? "UNDONE" : item.time;
-      head.append(appSpan, timeSpan);
-
-      const title = document.createElement("p");
-      title.className = "outcome-title";
-      title.textContent = item.undone ? `Reverted draft: ${item.summary}` : item.summary;
-
-      const footer = document.createElement("div");
-      footer.className = "outcome-foot";
-      const st = document.createElement("span");
-      st.className = "outcome-proof";
-      st.textContent = item.undone
-        ? (item.synced ? "Reverted draft state" : "Marked undone locally")
-        : item.status;
-      footer.appendChild(st);
-
-      if (item.status !== "declined") {
-        const undoBtn = document.createElement("button");
-        undoBtn.type = "button";
-        undoBtn.className = "btn-undo";
-        undoBtn.textContent = item.undone ? "Restore" : "Undo";
-        undoBtn.addEventListener("click", () => {
-          item.undone = !item.undone;
-          showStatus(item.undone ? "Draft action reverted." : "Draft action restored.");
-          renderOutcomes();
-        });
-        footer.appendChild(undoBtn);
-      }
-
-      li.append(head, title, footer);
-      outcomeFeedEl.appendChild(li);
-
-      if (item.fresh) {
-        window.setTimeout(() => {
-          item.fresh = false;
-          li.classList.remove("is-fresh");
-        }, 500);
-      }
-    }
-  }
+  newChatBtn?.addEventListener("click", () => {
+    state.activeThreadId = null;
+    state.attachments = [];
+    renderAttachments();
+    showStatus("");
+    renderThreadList();
+    renderConversation();
+    goalInput?.focus();
+  });
 
   toggleGuideBtn?.addEventListener("click", () => {
     if (!howToGuide) return;
@@ -767,25 +872,53 @@
   function closeAppsModal() {
     if (!appsModal) return;
     appsModal.hidden = true;
-    if (state.lastFocusedEl instanceof HTMLElement) {
-      state.lastFocusedEl.focus();
-    }
+    if (state.lastFocusedEl instanceof HTMLElement) state.lastFocusedEl.focus();
     state.lastFocusedEl = null;
   }
 
   openAppsBtn?.addEventListener("click", openAppsModal);
+  inlineToolsBtn?.addEventListener("click", openAppsModal);
   closeAppsBtn?.addEventListener("click", closeAppsModal);
   appsBackdrop?.addEventListener("click", closeAppsModal);
-  dismissClarifyBtn?.addEventListener("click", hideClarification);
-  clearReviewedBtn?.addEventListener("click", () => {
-    state.approvals = state.approvals.filter((item) => item.status === "pending");
-    renderApprovals();
-    showStatus("Cleared reviewed cards.");
-  });
 
   document.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape" && appsModal && !appsModal.hidden) {
       closeAppsModal();
+    }
+  });
+
+  attachFileBtn?.addEventListener("click", () => fileAttachInput?.click());
+  fileAttachInput?.addEventListener("change", () => {
+    if (fileAttachInput.files && fileAttachInput.files.length > 0) {
+      void addAttachedFiles(fileAttachInput.files);
+      fileAttachInput.value = "";
+    }
+  });
+
+  goalForm?.addEventListener("dragover", (ev) => {
+    ev.preventDefault();
+    goalForm.classList.add("is-dragover");
+  });
+  goalForm?.addEventListener("dragleave", () => {
+    goalForm.classList.remove("is-dragover");
+  });
+  goalForm?.addEventListener("drop", (ev) => {
+    ev.preventDefault();
+    goalForm.classList.remove("is-dragover");
+    if (ev.dataTransfer?.files && ev.dataTransfer.files.length > 0) {
+      void addAttachedFiles(ev.dataTransfer.files);
+    }
+  });
+
+  goalInput?.addEventListener("input", () => {
+    goalInput.style.height = "auto";
+    goalInput.style.height = `${Math.min(goalInput.scrollHeight, 180)}px`;
+  });
+
+  goalInput?.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter" && !ev.shiftKey) {
+      ev.preventDefault();
+      void submitGoalPlan(goalInput.value);
     }
   });
 
@@ -797,30 +930,16 @@
     });
   }
 
-  goalForm?.addEventListener("submit", async (event) => {
+  goalForm?.addEventListener("submit", (event) => {
     event.preventDefault();
     if (!goalInput) return;
-    await submitGoalPlan(goalInput.value);
-  });
-
-  clarificationForm?.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    if (!state.pendingClarificationGoal) return;
-    const selectedChips = Object.values(state.clarifyAnswers);
-    const typedAnswer = (clarificationInput?.value || "").trim();
-    const combinedParts = [...selectedChips, ...(typedAnswer ? [typedAnswer] : [])];
-    if (combinedParts.length === 0) {
-      showStatus("Pick a quick option or type a short detail to finish the plan.");
-      clarificationInput?.focus();
-      return;
-    }
-    await submitGoalPlan(state.pendingClarificationGoal, combinedParts.join("; "));
+    void submitGoalPlan(goalInput.value);
   });
 
   initTheme();
   updateConnectedCount();
-  renderApprovals();
-  renderOutcomes();
+  renderThreadList();
+  renderConversation();
   void loadPortalApps();
   void checkInvitedScope();
 })();

@@ -17,6 +17,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from gateway.free_llm_pool import FreeLLMPool, SafePortalLLMStatus
+from ontology.taint_tracker import ProvenanceEnvelope
 from runtime.confidence_gate import ConfidenceGate
 from runtime.spec_compiler import SpecCompiler
 
@@ -249,14 +250,26 @@ class PortalAppConnectRequest(BaseModel):
     permission_label: str = Field(default="Read & draft only", min_length=1, max_length=64)
 
 
-class PortalPlanRequest(BaseModel):
-    """Open-ended natural-language goal submitted by any user on `/portal`."""
+class PortalAttachment(BaseModel):
+    """Sanitized file metadata + bounded text preview attached by a user on `/portal`."""
 
     model_config = ConfigDict(extra="forbid")
 
-    goal: str = Field(..., min_length=1, max_length=600)
+    name: str = Field(..., min_length=1, max_length=180)
+    mime_type: str = Field(default="application/octet-stream", max_length=120)
+    size_bytes: int = Field(default=0, ge=0, le=25_000_000)
+    text_preview: str = Field(default="", max_length=4000)
+
+
+class PortalPlanRequest(BaseModel):
+    """Open-ended natural-language goal plus optional attached files on `/portal`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    goal: str = Field(default="", max_length=600)
     clarification: str | None = Field(default=None, max_length=400)
     selected_app_ids: list[str] = Field(default_factory=list)
+    attachments: list[PortalAttachment] = Field(default_factory=list, max_length=5)
 
 
 class PortalClarificationQuestion(BaseModel):
@@ -287,6 +300,7 @@ class PortalPlanCard(BaseModel):
     undo_note: str
     selected_tools: list[str] = Field(default_factory=list)
     cost_note: str = "$0 · Free open tools auto-selected"
+    attachments_used: list[str] = Field(default_factory=list)
     missing_apps: list[PortalAppItem] = Field(default_factory=list)
 
 
@@ -1080,9 +1094,27 @@ def create_ui_router(
     async def create_portal_plan(payload: PortalPlanRequest) -> PortalPlanResponse:
         goal_clean = " ".join(payload.goal.strip().split())
         clarification_clean = " ".join((payload.clarification or "").strip().split())
-        combined_goal = (
-            f"{goal_clean} ({clarification_clean})" if clarification_clean else goal_clean
+        attachments = list(payload.attachments)
+        if not goal_clean and not attachments:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Please describe what you need done or attach a file.",
+            )
+
+        # Quarantine any attached filenames and previews as untrusted external data (IFC).
+        att_names = [a.name for a in attachments]
+        _att_envelope = ProvenanceEnvelope.tag_external(
+            {
+                "attachment_names": ", ".join(att_names),
+                "attachment_previews": "\n".join(a.text_preview[:400] for a in attachments),
+            }
         )
+
+        effective_goal = goal_clean or (f"Work on attached file(s): {', '.join(att_names[:3])}")
+        combined_goal = (
+            f"{effective_goal} ({clarification_clean})" if clarification_clean else effective_goal
+        )
+        goal_words = re.findall(r"[A-Za-z0-9']+", goal_clean)
         words = re.findall(r"[A-Za-z0-9']+", combined_goal)
         lower_goal = combined_goal.lower()
 
@@ -1097,16 +1129,102 @@ def create_ui_router(
             "check this",
             "start",
             "plan",
+            "create everything",
         }
+        has_specific_constraint = any(
+            marker in lower_goal
+            for marker in (" with ", " for ", " and ", " using ", " without ", " before ", " into ")
+        )
+        broad_build_request = (
+            any(k in lower_goal for k in ("website", "app", "project", "agent", "doc", "file"))
+            and len(goal_words) <= 6
+            and not has_specific_constraint
+        )
+        attachments_need_intent = bool(attachments) and len(goal_words) < 5 and not clarification_clean
         is_too_short = len(words) < 4 and not clarification_clean
         is_vague_phrase = lower_goal in vague_phrases and not clarification_clean
 
-        if is_too_short or is_vague_phrase:
+        if (is_too_short or is_vague_phrase or broad_build_request or attachments_need_intent) and not clarification_clean:
             confidence_gate.evaluate(
                 0.55,
                 "medium",
                 action_name="prepare plan",
             )
+            if attachments:
+                joined_exts = " ".join(att_names).lower()
+                if ".csv" in joined_exts or ".json" in joined_exts:
+                    q1 = PortalClarificationQuestion(
+                        id="attachment_goal",
+                        question=f"What should VayuOS extract or build from {', '.join(att_names[:2])}?",
+                        quick_answers=[
+                            "Summarize totals, trends & anomalies",
+                            "Check for duplicates or missing rows",
+                            "Create a clean report & chart draft",
+                        ],
+                    )
+                elif any(ext in joined_exts for ext in (".py", ".ts", ".js", ".html", ".css")):
+                    q1 = PortalClarificationQuestion(
+                        id="attachment_goal",
+                        question=f"How should VayuOS help with {', '.join(att_names[:2])}?",
+                        quick_answers=[
+                            "Explain & summarize what this code does",
+                            "Find bugs and prepare test improvements",
+                            "Clean up structure as a reviewable diff",
+                        ],
+                    )
+                else:
+                    q1 = PortalClarificationQuestion(
+                        id="attachment_goal",
+                        question=f"Got {', '.join(att_names[:2])} — what would you like VayuOS to do with it?",
+                        quick_answers=[
+                            "Summarize key takeaways & action items",
+                            "Turn it into a step-by-step project plan",
+                            "Draft a clear reply or checklist",
+                        ],
+                    )
+                return PortalPlanResponse(
+                    status="needs_clarification",
+                    message=f"Tell us what goal you want for {', '.join(att_names[:2])} before we prepare a plan.",
+                    clarifying_questions=[
+                        q1,
+                        PortalClarificationQuestion(
+                            id="delivery",
+                            question="How should we deliver the result?",
+                            quick_answers=[
+                                "Read-only summary first (no edits)",
+                                "Prepare a reversible draft for my review",
+                            ],
+                        ),
+                    ],
+                    card=None,
+                )
+
+            if any(k in lower_goal for k in ("website", "web app", "app", "project", "agent")):
+                return PortalPlanResponse(
+                    status="needs_clarification",
+                    message="Before building, tell us a couple of specifics so the plan matches what you actually want.",
+                    clarifying_questions=[
+                        PortalClarificationQuestion(
+                            id="project_type",
+                            question="What type of project or outcome do you want?",
+                            quick_answers=[
+                                "Personal portfolio or landing page",
+                                "Interactive tracker or data dashboard",
+                                "Python automation script or API tool",
+                            ],
+                        ),
+                        PortalClarificationQuestion(
+                            id="preferences",
+                            question="What should be included and how should we verify it?",
+                            quick_answers=[
+                                "Build local draft + live browser preview first",
+                                "Keep minimal with Light & Dark theme",
+                            ],
+                        ),
+                    ],
+                    card=None,
+                )
+
             return PortalPlanResponse(
                 status="needs_clarification",
                 message="A quick detail will help build a safe, accurate plan for you.",
@@ -1132,6 +1250,8 @@ def create_ui_router(
                 card=None,
             )
 
+        att_hint = " ".join(att_names).lower()
+        search_corpus = f"{lower_goal} {att_hint}"
         matched_apps: list[dict[str, Any]] = []
         builtin_hits: list[dict[str, Any]] = []
         external_hits: list[dict[str, Any]] = []
@@ -1139,8 +1259,13 @@ def create_ui_router(
         for app_def in _PORTAL_CUSTOMER_APPS:
             app_id = str(app_def["id"])
             keywords = app_def["keywords"]
-            keyword_hit = any(re.search(rf"\b{re.escape(str(kw))}\b", lower_goal) for kw in keywords)
-            if keyword_hit or (app_id in selected_set and not app_def.get("auto_builtin")):
+            keyword_hit = any(re.search(rf"\b{re.escape(str(kw))}\b", search_corpus) for kw in keywords)
+            ext_hit = app_def.get("auto_builtin") and (
+                (app_id == "local-data" and (".csv" in att_hint or ".json" in att_hint))
+                or (app_id == "project-files" and any(e in att_hint for e in (".py", ".ts", ".js", ".html", ".css")))
+                or (app_id == "web-docs" and any(e in att_hint for e in (".pdf", ".md", ".txt")))
+            )
+            if keyword_hit or ext_hit or (app_id in selected_set and not app_def.get("auto_builtin")):
                 matched_apps.append(app_def)
                 if app_def.get("auto_builtin"):
                     builtin_hits.append(app_def)
@@ -1204,7 +1329,7 @@ def create_ui_router(
             if not portal_apps_state[str(a["id"])]["connected"]
         ]
 
-        short_title = goal_clean if len(goal_clean) <= 72 else f"{goal_clean[:69].rstrip()}..."
+        short_title = effective_goal if len(effective_goal) <= 72 else f"{effective_goal[:69].rstrip()}..."
         before_text = f"No changes made to {primary_name} yet."
         after_text = (
             f"Prepared a private draft in {primary_name} waiting for your sign-off."
@@ -1212,12 +1337,18 @@ def create_ui_router(
             else f"Organized a clear preview for {primary_name} ready for review."
         )
 
+        att_step = (
+            [f"Reads attached file(s) safely ({', '.join(att_names[:3])}) without running embedded commands."]
+            if att_names
+            else []
+        )
         steps = [
             f"Auto-selects $0 free tools: {', '.join(chosen_tools)}.",
+            *att_step,
             f"Reads only what relates to: \"{short_title}\".",
             "Prepares a reversible draft without paying third-party tool fees.",
             "Waits for your approval before applying or sending any changes.",
-        ]
+        ][:5]
         # Optionally enrich why_summary via server-side free API pool (zero keys exposed to browser).
         free_llm_pool.reload()
         live_note: str | None = None
@@ -1257,6 +1388,7 @@ def create_ui_router(
             undo_note="Cancel or undo anytime with one click",
             selected_tools=chosen_tools,
             cost_note="$0 · Free open tools auto-selected",
+            attachments_used=att_names,
             missing_apps=missing_items,
         )
         return PortalPlanResponse(
