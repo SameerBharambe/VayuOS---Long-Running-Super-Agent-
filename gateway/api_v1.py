@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any, Final
 
@@ -17,6 +18,7 @@ from eval.harness_benchmark import (
     evaluate_harness_matrix,
 )
 from eval.ope_and_tree_distiller import EpisodeRecord, OPEReport, verify_three_estimator_ope_gate
+from gateway.invite_auth import create_invite_token
 from ontology.taint_tracker import ProvenanceEnvelope, TaintLevel, TaintViolationError
 from runtime.agent_factory import (
     AgentFactory,
@@ -113,6 +115,16 @@ class HarnessBenchmarkPayload(BaseModel):
     runs: list[HarnessRunResult] | None = None
 
 
+class CreateInvitePayload(BaseModel):
+    """Request body generating a signed `/portal?invite=...` link scoped to one org."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    org_id: str = Field(min_length=1, max_length=64)
+    ttl_hours: float = Field(default=24.0, gt=0.0, le=720.0)
+    label: str = Field(default="client-preview", min_length=1, max_length=80)
+
+
 def _discover_local_skills() -> dict[str, list[str]]:
     ecc_dir = REPO_ROOT_DIR / "vendor" / "ecc"
     agents_dir = REPO_ROOT_DIR / ".agents" / "skills"
@@ -129,8 +141,12 @@ def _discover_local_skills() -> dict[str, list[str]]:
     return {"vendor_ecc": ecc_files, "workspace_skills": agent_skills}
 
 
-def create_api_v1_router() -> APIRouter:
+def create_api_v1_router(*, signing_secret: str | None = None) -> APIRouter:
     """Create the `/api/v1` router binding all core VayuOS subsystems cleanly."""
+    resolved_secret = signing_secret or os.environ.get(
+        "HITL_SIGNING_SECRET",
+        "dev-change-in-prod-32bytes-minimum",
+    )
     router = APIRouter(prefix="/api/v1", tags=["v1"])
     factory = AgentFactory()
     verified_router = VerifiedRouter()
@@ -158,6 +174,7 @@ def create_api_v1_router() -> APIRouter:
                 "POST /api/v1/billing/record",
                 "POST /api/v1/eval/ope",
                 "POST /api/v1/harness/benchmark",
+                "POST /api/v1/invites/create",
                 "GET /org/profiles",
                 "GET /workspace/state",
                 "POST /workspace/mcps/auth",
@@ -344,5 +361,21 @@ def create_api_v1_router() -> APIRouter:
             ),
         ]
         return evaluate_harness_matrix(runs)
+
+    @router.post("/invites/create")
+    async def issue_client_invite(payload: CreateInvitePayload) -> dict[str, Any]:
+        token, claims = create_invite_token(
+            payload.org_id,
+            resolved_secret,
+            ttl_hours=payload.ttl_hours,
+            label=payload.label,
+        )
+        return {
+            "org_id": claims.org_id,
+            "invite_token": token,
+            "portal_path": f"/portal?invite={token}",
+            "expires_at": claims.exp,
+            "label": claims.label,
+        }
 
     return router

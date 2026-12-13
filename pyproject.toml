@@ -25,6 +25,25 @@ dev = [
     "mypy>=1.13",
 ]
 
+[project.scripts]
+vayuos = "gateway.cli:main"
+
+[tool.setuptools.packages.find]
+include = [
+    "domain_pack*",
+    "compliance*",
+    "billing*",
+    "ontology*",
+    "ingest*",
+    "gateway*",
+    "ui*",
+    "bridge*",
+    "runtime*",
+    "memory*",
+    "serving*",
+    "eval*",
+]
+
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]

@@ -228,8 +228,22 @@
           }));
         }
       }
+      if (data.locked_org_id) {
+        activeOrgKey = data.locked_org_id;
+        if (orgSelectEl) {
+          orgSelectEl.value = data.locked_org_id;
+          orgSelectEl.disabled = true;
+          orgSelectEl.title = "Locked to your invited workspace";
+        }
+        const navLinks = document.querySelector(".portal-nav");
+        if (navLinks) navLinks.hidden = true;
+        const manageLink = document.querySelector(".scope-summary");
+        if (manageLink) manageLink.hidden = true;
+      }
       state = cloneOrgState(activeOrgKey);
       renderOrgContext();
+      renderApprovals();
+      renderOutcomes();
     } catch (_err) {
       // Uses local org defaults when opened offline.
     }

@@ -10,7 +10,7 @@ from pathlib import Path, PurePosixPath
 from typing import Annotated, Any, Final
 
 import yaml
-from fastapi import APIRouter, FastAPI, HTTPException, Query, status
+from fastapi import APIRouter, FastAPI, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -592,8 +592,13 @@ def create_ui_router(
         return enriched
 
     @router.get("/org/profiles")
-    async def list_org_profiles() -> dict[str, Any]:
-        return {"profiles": _enriched_org_profiles()}
+    async def list_org_profiles(request: Request) -> dict[str, Any]:
+        all_profiles = _enriched_org_profiles()
+        locked_org = getattr(request.state, "invite_org_id", None)
+        if locked_org:
+            filtered = [p for p in all_profiles if p["org_id"] == locked_org]
+            return {"profiles": filtered, "locked_org_id": locked_org}
+        return {"profiles": all_profiles, "locked_org_id": None}
 
     @router.get("/workspace/state")
     async def get_workspace_state() -> dict[str, Any]:
