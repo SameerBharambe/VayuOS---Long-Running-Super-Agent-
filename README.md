@@ -1,52 +1,193 @@
 # VayuOS (`Verifiable Agent OS v7`)
 
-A zero-trust, multi-plane autonomous agent runtime and unified builder workspace. **VayuOS** pairs calm, jargon-free customer decision flows with deterministic Information-Flow Control (`CaMeL` IFC), cryptographic two-phase approvals, durable workflow execution, and three-estimator Off-Policy Evaluation (`DM`, `DR`, `SNIPS`).
+**VayuOS** is a zero-trust, multi-plane operating system for long-running autonomous agents and human-in-the-loop team workflows.
+
+Its central design thesis is simple: **language models should propose actions inside tightly scoped capability envelopes, while deterministic runtime code governs information flow, cryptographic approvals, durable rollbacks, memory promotion, and statistical autonomy.** Every safety boundary, token-reduction pass, and policy upgrade is enforced in typed Python/TypeScript and verified off-policy before execution—never entrusted to Markdown prompt instructions alone.
 
 ---
 
-## Core Architecture (7 Isolated Planes)
+## Table of Contents
+
+1. [First-Principles Design Philosophy](#first-principles-design-philosophy)
+2. [System Architecture (7 Isolated Planes)](#system-architecture-7-isolated-planes)
+3. [Plane-by-Plane Engineering Specification](#plane-by-plane-engineering-specification)
+4. [Product Surfaces & Unified System API](#product-surfaces--unified-system-api)
+5. [Autonomous Keep-or-Revert Optimization Loop (`program.md`)](#autonomous-keep-or-revert-optimization-loop-programmd)
+6. [Quickstart (Local CLI & Backing Infrastructure)](#quickstart-local-cli--backing-infrastructure)
+7. [Private Client Invite Sharing](#private-client-invite-sharing)
+8. [Repository Layout](#repository-layout)
+9. [Verification Gates & Harness Benchmarks](#verification-gates--harness-benchmarks)
+10. [License & Ownership](#license--ownership)
+
+---
+
+## First-Principles Design Philosophy
+
+Most production agent failures trace back to five structural bugs rather than raw model intelligence:
+
+| Failure Mode | Common Anti-Pattern | VayuOS Deterministic Invariant |
+| :--- | :--- | :--- |
+| **Indirect Prompt Injection & Taint Laundering** | Summarizing untrusted emails/issues and trusting the summary in downstream tool calls | `ProvenanceEnvelope` tracks a 3-point security lattice (`TRUSTED_INTERNAL < DERIVED_UNTRUSTED < UNTRUSTED_EXTERNAL`). Compressing or summarizing untrusted data **never** washes its taint back to internal trust ([`ontology/taint_tracker.py`](ontology/taint_tracker.py)). |
+| **TOCTOU & Replayed Human Approvals** | Passing plain boolean `approved=True` flags across async steps | Every irreversible action requires two-phase execution (`stage_draft -> signed_commit`) gated by a single-use `ApprovalToken` (HMAC-SHA256 over `tenant_id`, `session_id`, `tool_name`, `canonical_json(args)`, `nonce`, `expires_at`) consumed atomically in `TokenRegistry` ([`ontology/policy_engine.py`](ontology/policy_engine.py)). |
+| **Notification Fatigue & Token Bloat** | Calling frontier models on heartbeats, raw logs, and repeated workflows | Asymmetric tiered routing filters `< 5 ms` `Silent Pass` events first, invokes `$0` compiled Python skills (`>= 3` repeats), preserves KV prefixes via `CacheAligner`, and prices human interruption explicitly (`utility = w_resolved * resolved - w_fatigue * fatigue_count - w_override * human_override`) ([`config/router_policy.yaml`](config/router_policy.yaml)). |
+| **Memory & Eval Poisoning** | Writing unverified agent conclusions directly into shared RAG or letting agents edit test suites | Subagent writes land in `STAGING` quarantine and promote to `CANONICAL` only after `(sandbox_passed and cross_family_judge_passed) or human_approved` ([`memory/quarantine_manager.py`](memory/quarantine_manager.py)); grading suites mount read-only outside worker workspaces ([`runtime/swarm_runner.ts`](runtime/swarm_runner.ts)). |
+| **Unverified Policy & Harness Drift** | Promoting new prompts/routers from anecdote or single-metric averages | Candidate policies must pass **all three** Off-Policy Evaluation estimators (`DM`, `DR`, `SNIPS`), `< 3%` legacy recovery error, slice-level rule vs. ML audits ([`eval/ope_and_tree_distiller.py`](eval/ope_and_tree_distiller.py)), and **cross-family** judge calibration (`>= 0.92` agreement over `>= 50` runs, `|drift| <= 0.03`) ([`eval/calibrated_judge.py`](eval/calibrated_judge.py)). |
+
+---
+
+## System Architecture (7 Isolated Planes)
+
+VayuOS separates untrusted perception, routing/compression, policy enforcement, durable execution, memory promotion, and continual distillation into seven discrete planes so compromises or hallucinations in one layer cannot silently escalate across boundaries:
 
 ```mermaid
 flowchart TB
-    P1["Plane 1 · Zero-Trust Perimeter & CaMeL IFC (taint_tracker.py, webhook_gateway.py)"]
-    P2["Plane 2 · Intent-to-Pack, OAuth Scope Intersection & XGrammar FSM (agent_factory.py, spec_compiler.py)"]
-    P3["Plane 3 · Asymmetric Router (<5 ms Silent Pass) + Headroom + Multi-Key LiteLLM (verified_router.py)"]
-    P4["Plane 4 · Anti-TOCTOU Cryptographic HITL Gate & Policy Engine (hitl_server.py, policy_engine.py)"]
-    P5["Plane 5 · Temporal Durability, Sandboxed Execution & Saga Rollbacks (swarm_runner.ts, saga_compensator.py)"]
-    P6["Plane 6 · Quarantined Bi-Temporal Memory & Knowledge Wiki (quarantine_manager.py, wiki_compiler.py)"]
-    P7["Plane 7 · Multi-Modal Distillation ($0 Python Skills), SEAL LoRA & 3-Estimator OPE (ope_and_tree_distiller.py)"]
+    subgraph P1["Plane 1 · Zero-Trust Ingress & IFC Perimeter"]
+        WH["ingest/webhook_gateway.py<br/>Signature Check + Redis Streams DLQ"]
+        IFC["ontology/taint_tracker.py<br/>ProvenanceEnvelope (3-Level Lattice)"]
+        IDEM["runtime/idempotency_guard.py<br/>Deterministic SHA-256 Distributed Lock"]
+        PACK["ontology/tenant_pack_gate.py<br/>SHA-256 + AST Pack Verification"]
+        WH --> IFC --> IDEM
+    end
+
+    subgraph P2["Plane 2 · Capability Compilation & Scope Intersection"]
+        SPEC["runtime/spec_compiler.py<br/>Plain Goal -> 4-File domain_pack/"]
+        FACT["runtime/agent_factory.py<br/>Creator OAuth Scope Intersection<br/>ttl_hours <= 168 | max_depth <= 2"]
+        CAP["runtime/model_capabilities.py<br/>SGLang XGrammar FSM vs Strict JSON Schema"]
+        SPEC --> FACT --> CAP
+    end
+
+    subgraph P3["Plane 3 · Asymmetric Router & Token Elimination"]
+        SW["runtime/stream_watcher.py<br/>< 5 ms Regex + Charter Cosine (< 0.25 -> Silent Pass)"]
+        SK["SkillRegistry ($0, 0 ms)<br/>Compiled Python Skills (>= 3 Verified Repeats)"]
+        HD["bridge/headroom_taint_proxy.py<br/>SmartCrusher + AST CodeCompressor + CacheAligner + CCR"]
+        VR["runtime/verified_router.py + LiteLLM<br/>Tier 1A Fast -> Tier 1B 1M Context -> Tier 2 Frontier"]
+        SW --> SK --> HD --> VR
+    end
+
+    subgraph P4["Plane 4 · Confidence Breaker & Anti-TOCTOU Commit Gate"]
+        CG["runtime/confidence_gate.py<br/>confidence < 0.80 -> 2-3 ASD-STE100 Questions"]
+        PE["ontology/policy_engine.py<br/>REVERSIBLE | COMPENSABLE | IRREVERSIBLE_DRAFT_FIRST"]
+        HITL["gateway/hitl_server.py<br/>Single-Use HMAC-SHA256 ApprovalToken + TokenRegistry"]
+        CG --> PE <--> HITL
+    end
+
+    subgraph P5["Plane 5 · Durable Execution & Sandboxed Swarms"]
+        TEMP["runtime/temporal_workflows.py<br/>Checkpointed Long-Horizon Execution"]
+        SAGA["runtime/saga_compensator.py<br/>Reverse-Order Compensate Rollback"]
+        HO["runtime/handoff_manager.py<br/>Laptop <-> Cloud VM <-> GPU State Sync"]
+        SWARM["runtime/swarm_runner.ts + bridge/lsp_semantic_tools.py<br/>ECC Skills + Read-Only Grader + 2-Failure Loop Breaker"]
+        TEMP --> SWARM
+        TEMP --> SAGA
+        TEMP --> HO
+    end
+
+    subgraph P6["Plane 6 · Quarantined Bi-Temporal Memory & Wiki"]
+        QM["memory/quarantine_manager.py<br/>STAGING -> Dual/Human Proof -> CANONICAL"]
+        TS["memory/temporal_store.py<br/>Supermemory containerTags + Graphiti valid_at/invalid_at"]
+        WC["memory/wiki_compiler.py<br/>Concise Active-Voice <= 20w Markdown (wiki/)"]
+        CC["memory/cartridge_compiler.py<br/>Pre-Warmed KV Cartridges"]
+        QM --> TS --> WC
+    end
+
+    subgraph P7["Plane 7 · Statistical Autonomy, OPE & 5-Pillar Distillation"]
+        CJ["eval/calibrated_judge.py<br/>Cross-Family Only (>= 0.92 @ >= 50 Runs)"]
+        OPE["eval/ope_and_tree_distiller.py<br/>DM + DR + SNIPS (< 3% Error) -> Depth <= 10 Tree"]
+        MMD["eval/multi_modal_distiller.py + eval/polaris_rubric_distiller.py<br/>AST-Verified $0 Skill Synthesis & Unseen Evals"]
+        RADAR["runtime/conference_radar.py + runtime/research_evolver.py<br/>14-Day Global Radar -> Capped 5 Swipe Cards"]
+        CJ --> OPE --> MMD
+    end
+
     P1 --> P2 --> P3 --> P4 --> P5 --> P6 --> P7
+    P7 -. "Promoted Skills, Distilled Trees & Rubrics" .-> P3
 ```
 
 ---
 
-## Surfaces & API Capabilities
+## Plane-by-Plane Engineering Specification
 
-* **`/` (Overview & Interactive Tour):** Live org-adaptive scenario explorer and architectural breakdown.
-* **`/portal` (Team Assistant — Customer Portal):** Jargon-free workspace adapting dynamically to connected org tools (`Acme Ledger`, `Nova Cloud`, `Beacon Studio`), displaying Before/After diffs, plain reasoning summaries, tiered approvals, and 1-click Undo. Supports isolated client links via `/portal?invite=<token>`.
-* **`/workspace` (Builder Workspace):** Integrated file & LSP inspector, staged git reviews & implementation plans, allowlisted terminal sandbox (`blocked_by_policy` enforcement), multi-viewport browser preview, interactive MCP OAuth directory, right-docked Side Assistant (`@file`, `@mcp`, `@diff`, `/plan`), Windows `Ctrl` ↔ macOS `⌘` keymap switching, and session/model controls.
-* **`/admin` (Operations Console):** Weekly 5-Card Research Swipe Deck (`/radar/swipe`), `>= 0.92 / 50 runs` OPE promotion meters, `Langfuse` span table, and Markdown Knowledge Wiki reader (`/admin/wiki/*`).
-* **`/api/v1/*` (Unified System API):** Exposes `/api/v1/directory`, `/api/v1/agents/spawn`, `/api/v1/specs/compile`, `/api/v1/router/evaluate`, `/api/v1/policy/evaluate`, `/api/v1/compliance/erase`, `/api/v1/billing/record`, `/api/v1/eval/ope`, `/api/v1/harness/benchmark`, and `/api/v1/invites/create`.
+### Plane 1 — Zero-Trust Ingress, Deduplication & Information-Flow Control
+* **Signed Ingestion & Backpressure (`ingest/`):** [`webhook_gateway.py`](ingest/webhook_gateway.py) validates upstream event signatures before payloads hit [`backpressure_queue.py`](ingest/backpressure_queue.py), preventing unauthenticated bursts from consuming router budget. [`idempotency_guard.py`](runtime/idempotency_guard.py) acquires a deterministic `sha256` distributed lock so duplicate triggers never execute double writes.
+* **Non-Launderable IFC Lattice (`ontology/taint_tracker.py`):** Data enters wrapped in `ProvenanceEnvelope` with per-field `field_taint` and prompt-wide `context_taint` ordered on `TRUSTED_INTERNAL < DERIVED_UNTRUSTED < UNTRUSTED_EXTERNAL`. Any summary, extraction, or compression produced with untrusted inputs in context inherits `DERIVED_UNTRUSTED` via `derive_output(...)` and raises `TaintViolationError` if routed into privileged tool arguments without explicit human approval.
+* **Vendor Pack Admission (`ontology/tenant_pack_gate.py`):** Third-party `domain_pack/` extensions must pass SHA-256 verification, static AST auditing (blocking dynamic `eval`, `exec`, subprocesses, and raw sockets), and `conformance_evals.json` checks prior to activation.
+
+### Plane 2 — Intent-to-Pack & Least-Privilege Agent Spawning
+* **Intent Compilation (`runtime/spec_compiler.py`):** Compiles a plain-language goal into a 4-file vertical pack (`domain_pack/job_charter.yaml`, `domain_pack/agent_manifest.yaml`, `domain_pack/ontology.py`, `domain_pack/conformance_evals.json`).
+* **Confused-Deputy Prevention (`runtime/agent_factory.py`):** `AgentFactory` binds spawned ephemeral agents to the creator's `CreatorSession` (`Mcp-Session-Id`) and intersects `requested_tools` against live `oauth_scopes`, raising `PrivilegeEscalationError` on out-of-scope requests. Spawns enforce hard caps (`MAX_TTL_HOURS = 168.0`, `MAX_DEPTH = 2`, `max_dollar_ceiling`, and `require_hawcx_for_high_spend`).
+* **Backend-Matched Constrained Decoding (`runtime/model_capabilities.py`):** Probes endpoint health (`DefaultHealthProbe`) and selects `DecodingMode.XGRAMMAR_FSM` on self-hosted `SGLang`/`vLLM` backends versus `DecodingMode.STRICT_JSON_SCHEMA` on hosted APIs so structured tool emissions cannot violate schema grammars.
+
+### Plane 3 — Asymmetric Speed Routing & Token Elimination
+* **Sub-5 ms `Silent Pass` Filter (`runtime/stream_watcher.py`):** Evaluates incoming stream events via compiled urgency/acknowledgement regexes and normalized token cosine similarity against charter subscriptions (`config/router_policy.yaml`: `cosine_threshold: 0.25`, `silent_pass` below threshold) before invoking any LLM.
+* **`$0`, `0 ms` Skill Registry (`runtime/verified_router.py`):** Patterns with `>= 3` verified runs execute deterministically via `SkillRegistry` in pure Python with zero token cost.
+* **Taint-Preserving Context Compression (`bridge/headroom_taint_proxy.py`):** `HeadroomTaintProxy` composes four token-elimination stages while monotonically preserving taint via `max_taint`:
+  1. **`smart_crush`:** Normalizes volatile tokens (`<TS>`, `<TIME>`, `<UUID>`, `<HEX>`, `<IP>`, `<NUM>`), deduplicates repeated log templates (`[xN]`), and prioritizes errors/warnings/structural headers under a strict line budget.
+  2. **`compress_code`:** Parses Python ASTs to preserve requested symbols verbatim and stub unselected functions (`...  # [CCR compressed: N lines]`) with docstrings intact.
+  3. **`CacheAligner` (`KVAlignedPrompt`):** Canonicalizes an immutable system prefix (`prefix_hash`) and segregates untrusted/volatile payloads into `dynamic_tail` so multi-turn KV caches stay warm.
+  4. **Reversible Compression (`CCR`):** Stores SHA-256 keyed backing records (`ccr-<digest>`) enabling lossless restoration (`restore_ccr` / `restore_ccr_envelope`) whenever exact inspection is required.
+* **Multi-Provider API Pooling (`config/litellm_config.yaml`):** Unifies hosted fast endpoints (`router-fast`: Groq `qwen-qwq-32b`, Cerebras `qwen-3-32b`, OpenRouter `minimax-m2.5:nitro`, NVIDIA NIM `nemotron-3-ultra-550b-a55b`), vision (`multimodal-vision`: Gemini 2.5 Flash), long-horizon SWE (`swe-long-horizon`: Amazon Ergo / Qwen3-Coder), frontier (`frontier-reasoner`: DeepSeek-V4), cross-family judges (`judge-cross-family`: Gemini 2.5 Pro / Claude Sonnet 4.6), self-hosted SGLang (`self-hosted-sglang`), local offline fallback (`edge-offline`: `ollama/qwen3:4b`), and cooldown-based `antigravity-*` rotation pools.
+
+### Plane 4 — Confidence Circuit Breaker & Cryptographic Commit Barrier
+* **Universal Confidence Gate (`runtime/confidence_gate.py`):** Any step with `calibrated_confidence < 0.80` or elevated blast radius halts mutating execution and emits 2–3 concise `ASD-STE100` clarification questions (`<= 20` words per sentence validated by `ClarificationRequest`).
+* **Reversibility Barriers & Anti-TOCTOU Tokens (`ontology/policy_engine.py`, `gateway/hitl_server.py`):** Actions classify into `REVERSIBLE`, `COMPENSABLE` (paired with a registered `compensate_tool`), or `IRREVERSIBLE_DRAFT_FIRST` (requires `stage_draft` then `signed_commit`). Committing requires an `ApprovalToken` whose HMAC-SHA256 covers the exact `(tenant_id, session_id, tool_name, args, nonce, expires_at)`. Any argument mutation after approval fails `canonical_json(args) != canonical_json(token.args)` (`TOCTOU detected`), and `TokenRegistry` rejects spent nonces atomically.
+
+### Plane 5 — Durable Workflows, Swarms & Compensating Rollbacks
+* **Temporal + Cross-Machine Handoff (`runtime/temporal_workflows.py`, `runtime/handoff_manager.py`):** Supports long-horizon durable workflows and seamless state handoffs across local workstations, ephemeral cloud VMs, and GPU runners.
+* **Saga Compensation (`runtime/saga_compensator.py`):** Tracks every completed compensable step on a stack and executes reverse-order `compensate_tool` rollbacks automatically if a downstream step fails.
+* **Isolated CodeAct Swarms (`runtime/swarm_runner.ts`, `bridge/lsp_semantic_tools.py`):** Implements typed `SubagentRole` workers (`file-picker`, `thinker`, `implementer`, `reviewer`, `voice-negotiator`, `browser-watcher`), LSP semantic navigation (`go_to_definition`, `find_references`, `diagnostics`), AST symbol chunking, static filtering against unsafe dynamic execution in discovered skills, read-only grader isolation, and a deterministic 2-failure loop breaker.
+
+### Plane 6 — Quarantined Bi-Temporal Memory & Operational Wiki
+* **Zero-Poisoning Quarantine (`memory/quarantine_manager.py`):** Subagent conclusions write strictly to `MemoryStage.STAGING`. Promotion to `MemoryStage.CANONICAL` requires a `VerificationProof` satisfying `(sandbox_passed and cross_family_judge_passed) or human_approved`; unverified or rejected writes raise `QuarantineError`.
+* **Bi-Temporal Knowledge & Cascading Erasure (`memory/temporal_store.py`, `compliance/erasure_manager.py`):** Tracks assertion validity intervals (`valid_at` / `invalid_at`), isolates tenants via `containerTags`, and supports 5-store GDPR/CCPA tenant erasure across Postgres, Redis, Graphiti/Neo4j, Supermemory, and filesystem artifacts.
+* **Concise Active-Voice Wiki (`memory/wiki_compiler.py`, `eval/ste_linter.py`):** Compiles operational findings from raw logs into interlinked `wiki/` Markdown files (`index.md`, `hot.md`, `concepts/*.md`), rewriting passive clauses and wordy phrases into active sentences with `<= 20` words.
+
+### Plane 7 — Calibrated Judges, 3-Estimator OPE & Self-Distillation
+* **Strict Cross-Family Judging (`eval/calibrated_judge.py`):** `assert_cross_family` parses provider prefixes via `resolve_model_family` and raises `SameFamilyJudgeError` if an actor model family ever grades itself. Autonomy promotion from `HUMAN_REVIEW` to `AUTO_EXECUTE` requires all three invariants simultaneously: `agreement >= 0.92`, `verified_runs >= 50`, and `|drift_delta| <= 0.03`.
+* **Three-Estimator OPE & Decision-Tree Distillation (`eval/ope_and_tree_distiller.py`, `eval/stage1_distilled_policy.py`):** Evaluates candidate policies with **Direct Method (`DM`)**, **Doubly Robust (`DR`)**, and **Self-Normalized Inverse Propensity Scoring (`SNIPS`)** over logged `(action, propensity, resolved, human_pings, human_overrode_or_opted_out)` episodes. Promotion blocks if any estimator falls below baseline, inter-estimator spread exceeds `0.75`, or `legacy_recovery_error > 0.03`. Passing slices export pure-Python depth-bounded decision trees (`Stage 1` `< 1 ms` dispatch) while preserving deterministic fallback controllers on slices where rules outperform ML (`audit_domain_slices`).
+* **AST-Sandboxed Skill Synthesis & Unseen Eval Generation (`eval/multi_modal_distiller.py`, `eval/polaris_rubric_distiller.py`):** Converts human overrides into permanent unseen tests in `domain_pack/conformance_evals.json`, and synthesizes repeated (`>= 3`) verified workflows into typed Python skills whose AST is rejected (`UnsafeSkillError`) if it touches `_FORBIDDEN_MODULES` (`os`, `sys`, `subprocess`, `socket`, `httpx`, `requests`, etc.), `_FORBIDDEN_CALL_NAMES`, or dunder introspection attributes.
+* **Global Radar & Harness Benchmarking (`runtime/conference_radar.py`, `runtime/research_evolver.py`, `eval/harness_benchmark.py`):** Sweeps research/OSS feeds on a 14-day schedule capped at 5 concise Swipe Cards per cycle (`zero` speculative prototype compute before human approval), while `evaluate_harness_matrix` quantifies `pass_rate` lift, token savings, and `score_per_dollar` across `bare_model`, `ecc_skills_only`, and `full_vayuos_harness`.
 
 ---
 
-## Quickstart (Tester Workstation, Cloud GPU, or Docker)
+## Product Surfaces & Unified System API
 
-### 1. Local / Self-Hosted CLI (`uv` or `.venv`)
+VayuOS cleanly separates end-user decision clarity from developer tooling and operator oversight ([`ui/ui_server.py`](ui/ui_server.py), [`gateway/api_v1.py`](gateway/api_v1.py)):
+
+* **`/` (Overview & Interactive Tour):** Live org-adaptive workflow explorer and interactive 7-plane architecture overview.
+* **`/portal` (Team Assistant — Customer Portal):** Intentionally free of internal security/protocol jargon. Adapts connected apps dynamically per organization (`Acme Ledger`, `Nova Cloud`, `Beacon Studio`), renders Before/After action previews with plain reasoning, enforces tiered approvals, and exposes 1-click `Undo`. Supports scoped invite URLs via `/portal?invite=<token>`.
+* **`/workspace` (Builder Workspace):** Integrated repository file & LSP inspector, staged review diffs, allowlisted terminal sandbox (with `blocked_by_policy` enforcement), multi-viewport browser preview, interactive MCP OAuth catalog, right-docked Side Assistant (`@file`, `@mcp`, `@diff`, `/plan`), Windows `Ctrl` ↔ macOS `⌘` keymap switching, and session/model routing controls.
+* **`/admin` (Operations Console):** Weekly 5-Card Research Swipe Deck (`/radar/swipe`), `>= 0.92 / 50 runs` calibration gauges, `Langfuse` trace inspection, and Markdown Knowledge Wiki reader (`/admin/wiki/*`).
+* **`/api/v1/*` (Unified Control API):** Exposes `/api/v1/directory`, `/api/v1/agents/spawn`, `/api/v1/specs/compile`, `/api/v1/router/evaluate`, `/api/v1/policy/evaluate`, `/api/v1/compliance/erase`, `/api/v1/billing/record`, `/api/v1/eval/ope`, `/api/v1/harness/benchmark`, and `/api/v1/invites/create`.
+
+---
+
+## Autonomous Keep-or-Revert Optimization Loop (`program.md`)
+
+Continuous self-improvement follows an explicit **Hypothesize → Edit → Gate → Commit-or-Reset** discipline defined in [`program.md`](program.md):
+
+1. **Immutable Guardrails:** Autonomous optimization runs are forbidden from weakening `domain_pack/conformance_evals.json`, `tests/wave1/test_security_and_policy.py`, `ontology/taint_tracker.py`, `ontology/policy_engine.py`, or `_resolve_safe_file` / `_ALLOWED_TERMINAL_COMMANDS` in `ui/ui_server.py`.
+2. **Hard Multi-Gate Check:** Every candidate edit must pass `ruff check .`, strict `mypy`, full `pytest`, `node --test tests/ts/swarm_runner.test.mjs`, and live desktop (`1280x672`) + mobile (`390px`) browser layout checks with `0` console or HTTP `404`/`500` errors.
+3. **Keep or Revert:** Passing improvements commit and log a concise entry to [`wiki/hot.md`](wiki/hot.md); any regression reverts cleanly via Git.
+
+---
+
+## Quickstart (Local CLI & Backing Infrastructure)
+
+### 1. Local Workstation (`uv` or `.venv`)
 
 ```bash
 cp .env.example .env
 pip install -e ".[dev]"
 
-# Verify API keys, Ollama, and runtime readiness
+# Verify API keys, Ollama availability, and workspace readiness
 vayuos doctor
 
-# Run cross-model & cross-harness benchmark comparison
+# Run cross-model & cross-harness comparison matrix
 vayuos benchmark --json
 
 # Launch all web surfaces and APIs on http://127.0.0.1:8000
 vayuos start --host 127.0.0.1 --port 8000
 ```
+
+> **Note on Demo vs. Live Inference:** Without external API keys in `.env` or a local `Ollama` instance, `vayuos start` boots in verified **Local UI Demo Mode** (all control-plane invariants, policy gates, `/portal` decision cards, and `/workspace` tools remain fully interactive using deterministic local previews). Configure provider keys in `.env` and run `vayuos doctor` to enable live token streaming.
 
 ### 2. Full Backing Infrastructure (Docker Compose)
 
@@ -56,7 +197,7 @@ docker compose -f infra/docker-compose.yml up -d
 uvicorn gateway.main:create_os_app --factory --host 0.0.0.0 --port 8080
 ```
 
-Services provisioned by `infra/docker-compose.yml`:
+[`infra/docker-compose.yml`](infra/docker-compose.yml) provisions:
 * `postgres` — Relational state, outcome billing ledger, Langfuse/Temporal persistence
 * `redis` — Distributed `sha256` idempotency locks and stream backpressure DLQ
 * `temporal` — Long-horizon durable execution and checkpoint replay
@@ -69,7 +210,7 @@ Services provisioned by `infra/docker-compose.yml`:
 
 ## Private Client Invite Sharing
 
-To share `/portal` privately with a specific customer organization on a cloud deployment without exposing developer tools:
+To share `/portal` privately with a specific customer organization without exposing developer or operator routes ([`gateway/invite_auth.py`](gateway/invite_auth.py)):
 
 1. Enable strict invite enforcement in production environments:
    ```bash
@@ -82,59 +223,61 @@ To share `/portal` privately with a specific customer organization on a cloud de
      -H "Content-Type: application/json" \
      -d '{"org_id": "acme-finance", "ttl_hours": 24, "label": "client-review"}'
    ```
-3. Share the returned `/portal?invite=<token>` URL. The invite middleware sets a scoped `HttpOnly` cookie, locks `/org/profiles` strictly to that org, and returns `403 Forbidden` for `/workspace`, `/admin`, and internal `/api/v1/*` routes.
+3. Share the returned `/portal?invite=<token>` URL. The invite middleware sets a scoped `HttpOnly` cookie, restricts `/org/profiles` strictly to that org, and returns `403 Forbidden` for `/workspace`, `/admin`, and internal `/api/v1/*` routes.
 
 ---
 
-## Repository Structure
+## Repository Layout
 
 ```text
 .
-├── .agents/skills/        # Workspace-scoped Antigravity agent skills
-├── .github/workflows/     # CI lint/typecheck/tests and CD container build/smoke pipelines
-├── billing/               # Verified-outcome quota & metering ledger
-├── bridge/                # Python <-> TS MCP RPC bridge, LSP/AST tools, Headroom + IFC proxy
-├── compliance/            # 5-store cascading GDPR/CCPA tenant erasure manager
+├── .agents/skills/        # Workspace-scoped agent skills (orchestrator, benchmarker, connector, UI verifier)
+├── .github/workflows/     # CI (ruff, mypy, tsc, pytest, node tests) and CD container build/smoke pipelines
+├── billing/               # Verified-outcome quota & metering ledger (outcome_ledger.py)
+├── bridge/                # Python <-> TS MCP RPC bridge, LSP/AST tools, HeadroomTaintProxy
+├── compliance/            # 5-store cascading GDPR/CCPA tenant erasure manager (erasure_manager.py)
 ├── config/                # litellm_config.yaml, router_policy.yaml, budget_policy.yaml, reef_recipe.yaml
-├── domain_pack/           # Vertical charters, manifests, ontology, conformance_evals.json, skills/
-├── eval/                  # Cross-family judge, OPE & tree distiller, harness benchmark, STE linter
-├── gateway/               # FastAPI OS factory, HITL, Google A2A, invite auth, `/api/v1`, and `vayuos` CLI
+├── domain_pack/           # Vertical charters, manifests, ontology, conformance_evals.json, skills/, quant_alpha/
+├── eval/                  # CalibratedJudge, DM/DR/SNIPS OPE & tree distiller, HarnessBenchmarker, STE linter
+├── gateway/               # FastAPI OS factory, HITL token bridge, Google A2A, invite auth, /api/v1, vayuos CLI
 ├── infra/                 # docker-compose.yml and fail-closed/fail-open circuit breakers
-├── ingest/                # Verified webhook gateways (GitHub/Slack/Stripe/Twilio) & backpressure queue
-├── memory/                # Staging -> canonical quarantine, Graphiti/Supermemory, Wiki, KV cartridges
+├── ingest/                # Verified webhook gateways & Redis stream backpressure queue
+├── memory/                # QuarantineManager, bi-temporal store, Karpathy-style wiki compiler, KV cartridges
 ├── ontology/              # CaMeL IFC taint tracker, deterministic policy engine, tenant pack gate
 ├── prompts/               # Master build-and-test orchestration prompt
-├── runtime/               # VerifiedRouter, ConfidenceGate, AgentFactory, Temporal/Saga, SwarmRunner
-├── serving/               # SGLang + Mooncake serving packager & RL/eval bridge
-├── tests/                 # Wave 1–3, CI/CD, API, CLI, UI, TypeScript, and E2E suites
+├── runtime/               # VerifiedRouter, StreamWatcher, ConfidenceGate, AgentFactory, Temporal/Saga, SwarmRunner
+├── serving/               # SGLang + Mooncake serving packager & RL/eval rollout bridge
+├── tests/                 # Wave 1–3, API/CLI/UI, TypeScript SwarmRunner, CI pack-gate, and E2E suites
 ├── ui/                    # Landing (/), Customer Portal (/portal), Workspace (/workspace), Admin (/admin)
-├── vendor/ecc/            # Curated ECC skills & session lifecycle hooks
-└── wiki/                  # Compiled Karpathy-style markdown operational knowledge base
+├── vendor/ecc/            # Curated ECC skill definitions & session lifecycle hooks
+└── wiki/                  # Compiled concise operational knowledge base (index.md, hot.md, concepts/)
 ```
 
 ---
 
-## Autonomous Loops & Verification Gates
+## Verification Gates & Harness Benchmarks
+
+Run the full verification pipeline locally before committing:
 
 ```bash
-# Python lint, strict type-checking, CLI health, and all test waves
+# Python lint, strict type-checking, workspace diagnostics, and full test waves
 ruff check .
 mypy domain_pack compliance billing ontology ingest gateway ui bridge runtime memory serving eval
 vayuos doctor --json
 vayuos benchmark --json
 pytest
 
-# TypeScript strict check & SwarmRunner Node tests
+# Strict TypeScript check & SwarmRunner Node tests
 npx tsc --noEmit
 node --test tests/ts/swarm_runner.test.mjs
 ```
 
-See [program.md](program.md) for the autonomous keep-or-revert verification protocol and [prompts/MASTER_PRODUCT_BUILD_AND_TEST.md](prompts/MASTER_PRODUCT_BUILD_AND_TEST.md) for single-prompt feature builds.
+See [`prompts/MASTER_PRODUCT_BUILD_AND_TEST.md`](prompts/MASTER_PRODUCT_BUILD_AND_TEST.md) for the single-prompt feature build and verification specification.
 
 ---
 
 ## License & Ownership
 
-* **Author & Maintainer:** Sameer Bharambe (`@SameerBharambe`, see [.github/CODEOWNERS](.github/CODEOWNERS))
+* **Author & Maintainer:** Sameer Bharambe (`@SameerBharambe`, see [`.github/CODEOWNERS`](.github/CODEOWNERS))
 * **License:** [MIT License](LICENSE) — Copyright (c) 2026 Sameer Bharambe
-* **Third-Party Attributions:** [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) & [vendor/ecc/NOTICE.md](vendor/ecc/NOTICE.md)
+* **Third-Party Attributions:** [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) & [`vendor/ecc/NOTICE.md`](vendor/ecc/NOTICE.md)
