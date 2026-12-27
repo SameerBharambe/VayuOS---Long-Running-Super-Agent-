@@ -120,6 +120,7 @@
           <span class="mono-pill" id="agent-router-provider">provider: local</span>
           <span class="mono-pill" id="agent-local-only-badge">local_only: ON</span>
           <span class="mono-pill" id="agent-identity-badge">agent: console-operator</span>
+          <span class="mono-pill ghost-indicator" id="agent-ghost-indicator" hidden>GHOST · ZERO-DISK</span>
         </div>
       </div>
 
@@ -141,6 +142,13 @@
           </div>
         </div>
         <div class="router-bar-actions">
+          <div class="mode-switch" role="group" aria-label="Execution mode switch">
+            <span class="mono-mini mode-switch-label">Mode</span>
+            <button type="button" class="mode-btn" data-agent-mode="PLAN" aria-pressed="false">PLAN</button>
+            <button type="button" class="mode-btn is-active" data-agent-mode="APPROVE" aria-pressed="true">APPROVE</button>
+            <button type="button" class="mode-btn" data-agent-mode="AUTO" aria-pressed="false">AUTO</button>
+          </div>
+          <button type="button" id="agent-ghost-toggle" class="cmd-btn ghost-toggle" aria-pressed="false">Ghost Mode: OFF</button>
           <button type="button" id="agent-toggle-local-only" class="cmd-btn">Toggle local_only</button>
           <button type="button" id="agent-refresh-btn" class="cmd-btn">Refresh State</button>
           <button type="button" id="agent-demo-run-btn" class="swipe-btn swipe-up">Run Demo Trace</button>
@@ -166,6 +174,15 @@
               <label class="sr-only" for="trace-plugin-filter">Filter by plugin name</label>
               <input id="trace-plugin-filter" class="term-input trace-filter-input" type="text" placeholder="Filter plugin...">
             </div>
+          </div>
+          <div class="checkpoint-bar" aria-label="Checkpoints and replay">
+            <label class="sr-only" for="checkpoint-select">Saved checkpoints</label>
+            <select id="checkpoint-select" class="topbar-select">
+              <option value="">No checkpoints yet</option>
+            </select>
+            <button type="button" id="checkpoint-resume-btn" class="cmd-btn">Resume</button>
+            <button type="button" id="checkpoint-replay-btn" class="cmd-btn">Replay</button>
+            <span class="mono-mini" id="checkpoint-status">Checkpoints appear after each MemoryLoop stage.</span>
           </div>
           <div id="trace-timeline" class="trace-timeline" aria-live="polite">
             <p class="console-empty">No execution traces recorded yet.</p>

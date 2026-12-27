@@ -14,7 +14,12 @@ from pydantic import BaseModel, Field, ValidationError
 
 from runtime.approval_queue import ApprovalQueue
 from runtime.identity import AgentIdentity
-from runtime.policy_guard import PolicyDecision, PolicyGuard
+from runtime.policy_guard import (
+    EXECUTION_MODES,
+    ExecutionMode,
+    PolicyDecision,
+    PolicyGuard,
+)
 from runtime.resilience import (
     BreakerSnapshot,
     BreakerState,
@@ -268,10 +273,20 @@ class PluginRegistry:
         identity: AgentIdentity | None = None,
         context_metadata: Mapping[str, Any] | None = None,
         timeout_seconds: float | None = None,
+        execution_mode: ExecutionMode | None = None,
     ) -> PluginExecution:
         """Check enablement, budgets, breaker, and policy, then execute and trace."""
         entry = _require_entry(self._entries, plugin_name)
         plugin = entry.plugin
+        mode: ExecutionMode = (
+            execution_mode
+            if execution_mode is not None
+            else getattr(policy_guard, "execution_mode", "APPROVE")
+        )
+        if mode not in EXECUTION_MODES:
+            raise ValueError(
+                f"Invalid execution_mode {mode!r}; expected one of {EXECUTION_MODES}"
+            )
         tid = trace_id or uuid4().hex
         step_number = trace_store.next_step(tid)
         started_at = datetime.now(UTC)
@@ -312,6 +327,7 @@ class PluginRegistry:
                 error=error,
                 agent=identity,
                 mcp=mcp_context,
+                execution_mode=mode,
             )
             trace_store.append(step)
             return PluginExecution(
@@ -369,6 +385,7 @@ class PluginRegistry:
             approval_granted=approval_granted,
             trace_id=tid,
             identity=identity,
+            execution_mode=mode,
         )
         if verdict.decision is PolicyDecision.DENY:
             return _finish(

@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, Literal, Protocol, runtime_checkable
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field
@@ -19,6 +19,11 @@ _PATH_KEYS: tuple[str, ...] = ("path", "file_path", "target_path", "source_path"
 _NETWORK_KEYS: tuple[str, ...] = ("url", "urls", "endpoint", "base_url", "host")
 _COMMAND_KEYS: tuple[str, ...] = ("command", "cmd", "shell_command")
 _NESTED_ARG_KEYS: tuple[str, ...] = ("arguments", "args", "payload")
+
+
+ExecutionMode = Literal["PLAN", "APPROVE", "AUTO"]
+EXECUTION_MODES: tuple[ExecutionMode, ...] = ("PLAN", "APPROVE", "AUTO")
+DEFAULT_EXECUTION_MODE: ExecutionMode = "APPROVE"
 
 
 class PolicyDecision(StrEnum):
@@ -40,6 +45,7 @@ class PolicyVerdict(BaseModel):
     violations: list[str] = Field(default_factory=list)
     agent_id: str | None = None
     tenant_id: str | None = None
+    execution_mode: ExecutionMode = DEFAULT_EXECUTION_MODE
 
 
 class VerificationOutcome(BaseModel):
@@ -79,6 +85,7 @@ class SandboxConfig(BaseModel):
         default_factory=lambda: set(_DEFAULT_DESTRUCTIVE_ACTIONS)
     )
     require_approval_for_writes: bool = True
+    auto_approved_plugins: set[str] = Field(default_factory=set)
     workspace_root: Path | None = None
 
 
@@ -117,9 +124,15 @@ class PolicyGuard:
         config: SandboxConfig | None = None,
         *,
         hooks: Sequence[VerificationHook] | None = None,
+        execution_mode: ExecutionMode = DEFAULT_EXECUTION_MODE,
     ) -> None:
+        if execution_mode not in EXECUTION_MODES:
+            raise ValueError(
+                f"Invalid execution_mode {execution_mode!r}; expected one of {EXECUTION_MODES}"
+            )
         self.config = config if config is not None else SandboxConfig()
         self.hooks: tuple[VerificationHook, ...] = tuple(hooks or ())
+        self.execution_mode: ExecutionMode = execution_mode
 
     def _resolve(self, raw: str | Path) -> Path:
         path = Path(raw)
@@ -203,10 +216,19 @@ class PolicyGuard:
         approval_granted: bool = False,
         trace_id: str | None = None,
         identity: AgentIdentity | None = None,
+        execution_mode: ExecutionMode | None = None,
     ) -> PolicyVerdict:
-        """Return ALLOW, DENY, or AWAIT_APPROVAL for one tool invocation."""
+        """Return ALLOW, DENY, or AWAIT_APPROVAL for one tool invocation under the mode."""
+        mode: ExecutionMode = (
+            self.execution_mode if execution_mode is None else execution_mode
+        )
+        if mode not in EXECUTION_MODES:
+            raise ValueError(
+                f"Invalid execution_mode {mode!r}; expected one of {EXECUTION_MODES}"
+            )
         effective_read_only = self.config.tool_read_only_overrides.get(tool_name, read_only)
-        if action in self.config.destructive_actions:
+        is_destructive = action in self.config.destructive_actions
+        if is_destructive:
             effective_read_only = False
 
         violations: list[str] = []
@@ -235,6 +257,7 @@ class PolicyGuard:
                 violations=violations,
                 agent_id=agent_id,
                 tenant_id=tenant_id,
+                execution_mode=mode,
             )
 
         for hook in self.hooks:
@@ -262,20 +285,57 @@ class PolicyGuard:
                 violations=violations,
                 agent_id=agent_id,
                 tenant_id=tenant_id,
+                execution_mode=mode,
             )
 
-        if not effective_read_only and self.config.require_approval_for_writes:
-            if not approval_granted:
+        if not effective_read_only:
+            if mode == "PLAN":
                 return PolicyVerdict(
-                    decision=PolicyDecision.AWAIT_APPROVAL,
+                    decision=PolicyDecision.DENY,
                     reason=(
-                        f"Write action '{action}' for tool '{tool_name}' requires human approval."
+                        "Execution mode PLAN is strictly read-only; "
+                        f"write action '{action}' for tool '{tool_name}' is blocked."
                     ),
                     tool_name=tool_name,
                     action=action,
                     read_only=effective_read_only,
                     agent_id=agent_id,
                     tenant_id=tenant_id,
+                    execution_mode=mode,
+                )
+            if (
+                mode == "AUTO"
+                and not is_destructive
+                and tool_name in self.config.auto_approved_plugins
+            ):
+                return PolicyVerdict(
+                    decision=PolicyDecision.ALLOW,
+                    reason=(
+                        "Execution mode AUTO auto-approved non-destructive write for "
+                        f"pre-scoped plugin '{tool_name}'."
+                    ),
+                    tool_name=tool_name,
+                    action=action,
+                    read_only=effective_read_only,
+                    agent_id=agent_id,
+                    tenant_id=tenant_id,
+                    execution_mode=mode,
+                )
+
+        if not effective_read_only and self.config.require_approval_for_writes:
+            if not approval_granted:
+                return PolicyVerdict(
+                    decision=PolicyDecision.AWAIT_APPROVAL,
+                    reason=(
+                        f"Write action '{action}' for tool '{tool_name}' requires human "
+                        f"approval (mode {mode})."
+                    ),
+                    tool_name=tool_name,
+                    action=action,
+                    read_only=effective_read_only,
+                    agent_id=agent_id,
+                    tenant_id=tenant_id,
+                    execution_mode=mode,
                 )
             return PolicyVerdict(
                 decision=PolicyDecision.ALLOW,
@@ -285,6 +345,7 @@ class PolicyGuard:
                 read_only=effective_read_only,
                 agent_id=agent_id,
                 tenant_id=tenant_id,
+                execution_mode=mode,
             )
 
         return PolicyVerdict(
@@ -295,4 +356,5 @@ class PolicyGuard:
             read_only=effective_read_only,
             agent_id=agent_id,
             tenant_id=tenant_id,
+            execution_mode=mode,
         )

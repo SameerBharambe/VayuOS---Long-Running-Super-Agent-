@@ -4,6 +4,8 @@
  */
 
 export type PolicyDecisionLabel = "ALLOW" | "DENY" | "AWAIT_APPROVAL";
+export type ExecutionModeLabel = "PLAN" | "APPROVE" | "AUTO";
+export type SignatureAlgorithmLabel = "ed25519" | "hmac-sha256";
 export type BreakerStateLabel = "CLOSED" | "OPEN" | "HALF_OPEN";
 export type ApprovalStatusLabel = "PENDING" | "APPROVED" | "DENIED";
 export type TraceStatusLabel =
@@ -63,6 +65,11 @@ export interface TraceStepView {
   readonly citation_refs: readonly CitationRefView[];
   readonly agent: AgentIdentityView | null;
   readonly mcp: McpSpanView | null;
+  readonly execution_mode: ExecutionModeLabel;
+  readonly prev_hash: string | null;
+  readonly entry_hash: string | null;
+  readonly signature: string | null;
+  readonly signature_algorithm: SignatureAlgorithmLabel | null;
 }
 
 export interface TraceSummaryView {
@@ -139,6 +146,11 @@ export interface AgentConsoleSnapshot {
   readonly plugins: readonly PluginView[];
   readonly approvals: readonly ApprovalEntryView[];
   readonly router: RouterView;
+  readonly execution_mode: ExecutionModeLabel;
+  readonly execution_modes: readonly ExecutionModeLabel[];
+  readonly ghost_mode: boolean;
+  readonly ghost_otel_export: boolean;
+  readonly checkpoints: readonly CheckpointView[];
   readonly otel: {
     readonly service_name: string;
     readonly conventions: readonly string[];
@@ -158,6 +170,40 @@ export interface ApprovalDecisionRequest {
   readonly decided_by: string;
 }
 
+export interface CheckpointView {
+  readonly thread_id: string;
+  readonly checkpoint_id: string;
+  readonly step_index: number;
+  readonly stage_name: string;
+  readonly created_at: string;
+  readonly parent_checkpoint_id: string | null;
+  readonly trace_id: string | null;
+}
+
+export interface VerificationReportView {
+  readonly trace_id: string;
+  readonly valid: boolean;
+  readonly algorithm: string;
+  readonly checked_steps: number;
+  readonly broken_at_step: number | null;
+  readonly reason: string | null;
+}
+
+export interface ExecutionModeRequest {
+  readonly mode: ExecutionModeLabel;
+}
+
+export interface GhostModeRequest {
+  readonly ghost_mode: boolean;
+}
+
+export interface CheckpointActionRequest {
+  readonly thread_id: string;
+  readonly checkpoint_id: string;
+  readonly action: "resume" | "replay";
+  readonly approval_granted: boolean | null;
+}
+
 export const AGENT_CONSOLE_ENDPOINTS = {
   state: "/agent-console/state",
   pluginToggle: (pluginName: string): string =>
@@ -166,4 +212,11 @@ export const AGENT_CONSOLE_ENDPOINTS = {
   localOnlyToggle: "/agent-console/router/local-only",
   demoRun: "/agent-console/demo/run",
   demoApproval: "/agent-console/demo/approval",
+  executionMode: "/agent-console/execution-mode",
+  ghostMode: "/agent-console/ghost-mode",
+  verifyTrace: (traceId: string): string =>
+    `/agent-console/traces/${encodeURIComponent(traceId)}/verify`,
+  checkpoints: "/agent-console/checkpoints",
+  checkpointReplay: "/agent-console/checkpoints/replay",
+  ghostPurge: "/agent-console/ghost/purge",
 } as const;

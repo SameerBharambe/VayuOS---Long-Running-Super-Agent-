@@ -177,6 +177,7 @@ def span_from_trace_step(step: TraceStep, *, service_name: str = "vayuos") -> Ot
         "vayu.step": step.step,
         "vayu.plugin.name": step.plugin_name,
         "vayu.plugin.read_only": step.read_only,
+        "vayu.execution_mode": step.execution_mode,
         "vayu.policy.decision": step.policy_decision,
         "vayu.tool.status": step.status,
         "vayu.duration_ms": step.duration_ms,
@@ -271,6 +272,14 @@ class OtelExporter:
     def export_steps(self, steps: Sequence[TraceStep]) -> list[OtelSpanData]:
         """Export a sequence of trace steps in order."""
         return [self.export_step(step) for step in steps]
+
+    def purge_trace(self, trace_id: str) -> int:
+        """Drop in-memory spans for one trace id (used when purging a ghost session)."""
+        before = len(self.spans)
+        self.spans = [
+            span for span in self.spans if span.attributes.get("vayu.trace_id") != trace_id
+        ]
+        return before - len(self.spans)
 
     def _emit_via_sdk(self, span: OtelSpanData) -> bool:
         """Send one span through the OTel SDK OTLP/HTTP exporter; never raise."""

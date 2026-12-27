@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
@@ -13,12 +13,19 @@ from memory.quarantine_manager import QuarantineManager
 from memory.temporal_store import GraphitiTemporalStore, SupermemoryStore
 from runtime.approval_queue import ApprovalQueue
 from runtime.builtin_plugins import build_default_registry
+from runtime.checkpoint_store import CheckpointStore
 from runtime.identity import AgentIdentity
 from runtime.model_router import UnifiedModelRouter
 from runtime.otel_exporter import OtelExporter
 from runtime.plugin_registry import PluginExecution, PluginRegistry
-from runtime.policy_guard import PolicyGuard, SandboxConfig
+from runtime.policy_guard import (
+    EXECUTION_MODES,
+    ExecutionMode,
+    PolicyGuard,
+    SandboxConfig,
+)
 from runtime.trace_store import TraceStep, TraceStore
+from runtime.trace_verifier import VerificationReport, verify_trace_chain
 
 
 class TraceStepView(BaseModel):
@@ -44,6 +51,11 @@ class TraceStepView(BaseModel):
     citation_refs: list[dict[str, Any]] = Field(default_factory=list)
     agent: dict[str, Any] | None = None
     mcp: dict[str, Any] | None = None
+    execution_mode: str = "APPROVE"
+    prev_hash: str | None = None
+    entry_hash: str | None = None
+    signature: str | None = None
+    signature_algorithm: str | None = None
 
 
 class TraceSummary(BaseModel):
@@ -74,6 +86,8 @@ class AgentConsoleState:
         router: UnifiedModelRouter | None = None,
         identity: AgentIdentity | None = None,
         local_only: bool | None = None,
+        ghost_mode: bool = False,
+        execution_mode: ExecutionMode | None = None,
     ) -> None:
         self.approval_queue = approval_queue if approval_queue is not None else ApprovalQueue()
         self.trace_store = trace_store if trace_store is not None else TraceStore()
@@ -116,14 +130,129 @@ class AgentConsoleState:
                 )
             )
         )
+        self.execution_mode: ExecutionMode = (
+            execution_mode if execution_mode is not None else self.policy_guard.execution_mode
+        )
+        self.policy_guard.execution_mode = self.execution_mode
+        self.checkpoint_store = CheckpointStore.in_memory()
         self.router = router if router is not None else UnifiedModelRouter.from_env()
         self.otel_exporter = OtelExporter()
         self._exported_steps: set[tuple[str, int]] = set()
+        env_ghost_otel = os.environ.get("VAYUOS_GHOST_OTEL_EXPORT", "0").strip().lower()
+        self.ghost_otel_export: bool = env_ghost_otel in {"1", "true", "yes"}
+        self._base_emit_via_sdk: bool = bool(self.otel_exporter.emit_via_sdk)
         if local_only is None:
             env_flag = os.environ.get("VAYUOS_LOCAL_ONLY", "1").strip().lower()
             self.local_only = env_flag not in {"0", "false", "no"}
         else:
             self.local_only = local_only
+        self.ghost_mode = False
+        if ghost_mode:
+            self.set_ghost_mode(True)
+
+    def set_execution_mode(self, mode: ExecutionMode) -> ExecutionMode:
+        """Switch PLAN / APPROVE / AUTO for the policy guard and future runs."""
+        if mode not in EXECUTION_MODES:
+            raise ValueError(f"Invalid execution mode {mode!r}")
+        self.execution_mode = mode
+        self.policy_guard.execution_mode = mode
+        return mode
+
+    def set_ghost_mode(self, enabled: bool) -> bool:
+        """Toggle zero-disk Ghost Mode; OTel outbound export is skipped unless opted in."""
+        self.ghost_mode = bool(enabled)
+        self.trace_store.set_ghost_mode(self.ghost_mode)
+        self.otel_exporter.emit_via_sdk = self._base_emit_via_sdk and (
+            not self.ghost_mode or self.ghost_otel_export
+        )
+        return self.ghost_mode
+
+    def purge_ghost_session(self, trace_id: str) -> bool:
+        """Wipe an ephemeral ghost session from traces, approvals, OTel, checkpoints."""
+        removed = self.trace_store.purge(trace_id)
+        self.approval_queue.purge_trace(trace_id)
+        self.otel_exporter.purge_trace(trace_id)
+        self.checkpoint_store.purge_thread(trace_id)
+        self._exported_steps = {
+            key for key in self._exported_steps if key[0] != trace_id
+        }
+        return removed
+
+    def verify_trace(self, trace_id: str) -> VerificationReport:
+        """Verify the hash chain and signatures of one in-memory trace."""
+        steps = self.trace_store.steps(trace_id)
+        if not steps:
+            raise KeyError(f"Unknown trace_id: {trace_id!r}")
+        if self.trace_store.signer is None:
+            return VerificationReport(
+                valid=False,
+                algorithm="unknown",
+                checked_steps=0,
+                broken_at_step=None,
+                reason="Trace store signing is disabled.",
+            )
+        return verify_trace_chain(steps, signer=self.trace_store.signer)
+
+    def checkpoint_list(self) -> list[dict[str, Any]]:
+        """Return every checkpoint known to the console with stage and trace ids."""
+        items: list[dict[str, Any]] = []
+        for thread_id in self.checkpoint_store.thread_ids():
+            for checkpoint in self.checkpoint_store.list_checkpoints(thread_id):
+                items.append(
+                    {
+                        "thread_id": checkpoint.thread_id,
+                        "checkpoint_id": checkpoint.checkpoint_id,
+                        "step_index": checkpoint.step_index,
+                        "stage_name": checkpoint.stage_name,
+                        "created_at": checkpoint.created_at.isoformat(),
+                        "parent_checkpoint_id": checkpoint.parent_checkpoint_id,
+                        "trace_id": checkpoint.state.get("trace_id"),
+                    }
+                )
+        return items
+
+    def run_checkpoint_action(
+        self,
+        *,
+        thread_id: str,
+        checkpoint_id: str,
+        action: Literal["resume", "replay"] = "replay",
+        approval_granted: bool | None = None,
+    ) -> dict[str, Any]:
+        """Resume or replay a MemoryLoop thread from a saved checkpoint."""
+        from runtime.memory_loop import MemoryLoop
+
+        loop = MemoryLoop(
+            registry=self.registry,
+            trace_store=self.trace_store,
+            policy_guard=self.policy_guard,
+            checkpoint_store=self.checkpoint_store,
+            ghost_mode=self.ghost_mode,
+            execution_mode=self.execution_mode,
+        )
+        if action == "resume":
+            result = loop.resume(
+                thread_id, checkpoint_id, approval_granted=approval_granted
+            )
+        else:
+            result = loop.replay_from(
+                thread_id, checkpoint_id, approval_granted=approval_granted
+            )
+        new_trace_id = result.trace_id
+        if self.trace_store.steps(new_trace_id):
+            self._export_trace(new_trace_id)
+        return {
+            "trace_id": result.trace_id,
+            "status": result.status,
+            "answer": result.answer,
+            "abstained": result.abstained,
+            "grounded": result.grounded,
+            "persisted": result.persisted,
+            "execution_mode": result.execution_mode,
+            "ghost_mode": result.ghost_mode,
+            "thread_id": result.thread_id,
+            "checkpoint_ids": result.checkpoint_ids,
+        }
 
     def _export_trace(self, trace_id: str) -> None:
         """Mirror new trace steps to OTel spans once (no-op duplicates skipped)."""
@@ -142,6 +271,9 @@ class AgentConsoleState:
             registry=self.registry,
             trace_store=self.trace_store,
             policy_guard=self.policy_guard,
+            checkpoint_store=self.checkpoint_store,
+            ghost_mode=self.ghost_mode,
+            execution_mode=self.execution_mode,
         )
         trace_id = f"console-{int(datetime.now(UTC).timestamp() * 1000)}"
         result = loop.run(
@@ -167,6 +299,7 @@ class AgentConsoleState:
             policy_guard=self.policy_guard,
             trace_id=trace_id,
             identity=self.identity,
+            execution_mode=self.execution_mode,
         )
         self._export_trace(trace_id)
         return execution
@@ -256,6 +389,11 @@ class AgentConsoleState:
             "plugins": self.plugin_views(),
             "approvals": self.approval_views(),
             "router": self.router_view(),
+            "execution_mode": self.execution_mode,
+            "execution_modes": list(EXECUTION_MODES),
+            "ghost_mode": self.ghost_mode,
+            "ghost_otel_export": self.ghost_otel_export,
+            "checkpoints": self.checkpoint_list(),
             "otel": {
                 "service_name": self.otel_exporter.service_name,
                 "conventions": ["gen_ai.*", "mcp.*", "vayu.*"],
@@ -284,6 +422,11 @@ def _step_view(step: TraceStep) -> TraceStepView:
         citation_refs=[ref.model_dump(mode="json") for ref in step.citation_refs],
         agent=step.agent.model_dump(mode="json") if step.agent is not None else None,
         mcp=step.mcp.model_dump(mode="json") if step.mcp is not None else None,
+        execution_mode=step.execution_mode,
+        prev_hash=step.prev_hash,
+        entry_hash=step.entry_hash,
+        signature=step.signature,
+        signature_algorithm=step.signature_algorithm,
     )
 
 
@@ -312,6 +455,41 @@ class LocalOnlyToggleRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     local_only: bool
+
+
+class ExecutionModeRequest(BaseModel):
+    """Switch the console execution mode between PLAN, APPROVE, and AUTO."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    mode: ExecutionMode
+
+
+class GhostModeRequest(BaseModel):
+    """Toggle zero-disk Ghost Mode for the console."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    ghost_mode: bool
+
+
+class CheckpointActionRequest(BaseModel):
+    """Resume or replay a MemoryLoop thread from a saved checkpoint."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    thread_id: str = Field(min_length=1)
+    checkpoint_id: str = Field(min_length=1)
+    action: Literal["resume", "replay"] = "replay"
+    approval_granted: bool | None = None
+
+
+class GhostPurgeRequest(BaseModel):
+    """Wipe one ghost session from all in-memory console buffers."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    trace_id: str = Field(min_length=1)
 
 
 def create_agent_console_router(state: AgentConsoleState | None = None) -> APIRouter:
@@ -369,5 +547,51 @@ def create_agent_console_router(state: AgentConsoleState | None = None) -> APIRo
     async def run_demo_approval() -> dict[str, Any]:
         console_state.request_demo_approval()
         return console_state.snapshot()
+
+    @router.post("/execution-mode")
+    async def set_execution_mode(payload: ExecutionModeRequest) -> dict[str, Any]:
+        console_state.set_execution_mode(payload.mode)
+        return console_state.snapshot()
+
+    @router.post("/ghost-mode")
+    async def set_ghost_mode(payload: GhostModeRequest) -> dict[str, Any]:
+        console_state.set_ghost_mode(payload.ghost_mode)
+        return console_state.snapshot()
+
+    @router.post("/traces/{trace_id}/verify")
+    async def verify_trace(trace_id: str) -> dict[str, Any]:
+        try:
+            report = console_state.verify_trace(trace_id)
+        except KeyError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=str(exc),
+            ) from exc
+        return {"trace_id": trace_id, **report.model_dump(mode="json")}
+
+    @router.get("/checkpoints")
+    async def list_checkpoints() -> dict[str, Any]:
+        return {"checkpoints": console_state.checkpoint_list()}
+
+    @router.post("/checkpoints/replay")
+    async def replay_checkpoint(payload: CheckpointActionRequest) -> dict[str, Any]:
+        try:
+            result = console_state.run_checkpoint_action(
+                thread_id=payload.thread_id,
+                checkpoint_id=payload.checkpoint_id,
+                action=payload.action,
+                approval_granted=payload.approval_granted,
+            )
+        except KeyError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=str(exc),
+            ) from exc
+        return {"result": result, **console_state.snapshot()}
+
+    @router.post("/ghost/purge")
+    async def purge_ghost(payload: GhostPurgeRequest) -> dict[str, Any]:
+        purged = console_state.purge_ghost_session(payload.trace_id)
+        return {"purged": purged, **console_state.snapshot()}
 
     return router

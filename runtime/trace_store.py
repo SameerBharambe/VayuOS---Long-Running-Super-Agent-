@@ -7,12 +7,16 @@ import threading
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
 from gateway.free_llm_pool import redact_secrets
 from runtime.identity import AgentIdentity
+from runtime.policy_guard import ExecutionMode
+
+if TYPE_CHECKING:
+    from runtime.trace_verifier import TraceChainSigner
 
 PolicyDecisionLabel = Literal["ALLOW", "DENY", "AWAIT_APPROVAL"]
 TraceStatus = Literal[
@@ -93,6 +97,11 @@ class TraceStep(BaseModel):
     error: str | None = None
     agent: AgentIdentity | None = None
     mcp: McpSpanContext | None = None
+    execution_mode: ExecutionMode = "APPROVE"
+    prev_hash: str | None = None
+    entry_hash: str | None = None
+    signature: str | None = None
+    signature_algorithm: Literal["ed25519", "hmac-sha256"] | None = None
 
 
 class ExecutionTrace(BaseModel):
@@ -129,14 +138,55 @@ def redact_dict(payload: Mapping[str, Any]) -> dict[str, Any]:
 
 
 class TraceStore:
-    """Local trace store appending validated JSONL steps and indexing them in memory."""
+    """Local trace store with automatic hash-chaining, signing, and Ghost Mode.
 
-    def __init__(self, path: Path | str | None = None) -> None:
+    Persisted stores are signed by default with the local device key. In-memory stores
+    sign with an ephemeral in-memory key. Ghost Mode keeps every step in memory only.
+    """
+
+    def __init__(
+        self,
+        path: Path | str | None = None,
+        *,
+        ghost_mode: bool = False,
+        signer: TraceChainSigner | None = None,
+        sign_traces: bool = True,
+    ) -> None:
         self.path: Path | None = Path(path) if path is not None else None
+        self.ghost_mode: bool = bool(ghost_mode)
         self._steps: dict[str, list[TraceStep]] = {}
         self._lock = threading.Lock()
-        if self.path is not None:
+        if signer is not None:
+            self.signer: TraceChainSigner | None = signer
+        elif not sign_traces:
+            self.signer = None
+        elif self.ghost_mode or self.path is None:
+            # Ghost Mode and in-memory stores never touch the disk for key material.
+            from runtime.trace_verifier import TraceChainSigner
+
+            self.signer = TraceChainSigner.in_memory()
+        else:
+            from runtime.trace_verifier import TraceChainSigner
+
+            self.signer = TraceChainSigner.device()
+        if self.path is not None and not self.ghost_mode:
             self.path.parent.mkdir(parents=True, exist_ok=True)
+
+    def set_ghost_mode(self, enabled: bool) -> None:
+        """Enable or disable zero-disk Ghost Mode for future appends."""
+        self.ghost_mode = bool(enabled)
+
+    def purge(self, trace_id: str) -> bool:
+        """Remove one trace from the in-memory buffer; returns True when it existed."""
+        with self._lock:
+            return self._steps.pop(trace_id, None) is not None
+
+    def purge_all(self) -> int:
+        """Clear every in-memory trace buffer; returns the number of removed traces."""
+        with self._lock:
+            count = len(self._steps)
+            self._steps.clear()
+            return count
 
     def next_step(self, trace_id: str) -> int:
         """Return the next sequential step number for trace_id."""
@@ -152,8 +202,21 @@ class TraceStore:
                 raise ValueError(
                     f"Trace {step.trace_id!r} expected step {expected}, got {step.step}"
                 )
+            if self.signer is not None:
+                from runtime.trace_verifier import GENESIS_HASH
+
+                prev_hash = (
+                    existing[-1].entry_hash
+                    if existing and existing[-1].entry_hash is not None
+                    else GENESIS_HASH
+                )
+                signed = self.signer.sign_step(step, prev_hash)
+                step.prev_hash = signed.prev_hash
+                step.entry_hash = signed.entry_hash
+                step.signature = signed.signature
+                step.signature_algorithm = signed.signature_algorithm
             existing.append(step)
-            if self.path is not None:
+            if self.path is not None and not self.ghost_mode:
                 line = step.model_dump_json()
                 with self.path.open("a", encoding="utf-8") as handle:
                     handle.write(line + "\n")

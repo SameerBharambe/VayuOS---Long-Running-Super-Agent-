@@ -9,9 +9,18 @@
   const pluginFilterEl = document.getElementById("trace-plugin-filter");
   const approvalCountEl = document.getElementById("approval-count");
   const pluginCountEl = document.getElementById("plugin-registry-count");
+  const consoleSectionEl = document.getElementById("agent-console");
+  const ghostToggleEl = document.getElementById("agent-ghost-toggle");
+  const ghostIndicatorEl = document.getElementById("agent-ghost-indicator");
+  const checkpointSelectEl = document.getElementById("checkpoint-select");
+  const checkpointStatusEl = document.getElementById("checkpoint-status");
+  const checkpointResumeBtn = document.getElementById("checkpoint-resume-btn");
+  const checkpointReplayBtn = document.getElementById("checkpoint-replay-btn");
 
   let consoleState = null;
   const expandedSteps = new Set();
+  const verificationResults = new Map();
+  let selectedCheckpoint = "";
 
   function escapeHtml(value) {
     return String(value ?? "")
@@ -98,6 +107,56 @@
     }
   }
 
+  function renderModeControls() {
+    if (!consoleState) return;
+    const mode = consoleState.execution_mode || "APPROVE";
+    document.querySelectorAll(".mode-btn").forEach((btn) => {
+      const active = btn.getAttribute("data-agent-mode") === mode;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    });
+    const ghost = Boolean(consoleState.ghost_mode);
+    if (ghostToggleEl) {
+      ghostToggleEl.textContent = ghost ? "Ghost Mode: ON" : "Ghost Mode: OFF";
+      ghostToggleEl.setAttribute("aria-pressed", String(ghost));
+      ghostToggleEl.classList.toggle("is-active", ghost);
+    }
+    if (ghostIndicatorEl) ghostIndicatorEl.hidden = !ghost;
+    if (consoleSectionEl) consoleSectionEl.classList.toggle("is-ghost", ghost);
+  }
+
+  function renderCheckpoints() {
+    if (!checkpointSelectEl || !consoleState) return;
+    const checkpoints = consoleState.checkpoints || [];
+    const keys = checkpoints.map((cp) => `${cp.thread_id}::${cp.checkpoint_id}`);
+    if (!keys.includes(selectedCheckpoint)) {
+      selectedCheckpoint = keys.length ? keys[keys.length - 1] : "";
+    }
+    if (keys.length === 0) {
+      checkpointSelectEl.innerHTML = '<option value="">No checkpoints yet</option>';
+    } else {
+      checkpointSelectEl.innerHTML = checkpoints
+        .map((cp) => {
+          const key = `${cp.thread_id}::${cp.checkpoint_id}`;
+          const label = `${cp.stage_name} · ${cp.trace_id || cp.thread_id} · ${cp.checkpoint_id}`;
+          return `<option value="${escapeHtml(key)}"${key === selectedCheckpoint ? " selected" : ""}>${escapeHtml(label)}</option>`;
+        })
+        .join("");
+    }
+    const disabled = !selectedCheckpoint;
+    if (checkpointResumeBtn) checkpointResumeBtn.disabled = disabled;
+    if (checkpointReplayBtn) checkpointReplayBtn.disabled = disabled;
+  }
+
+  function verificationBadge(traceId) {
+    const result = verificationResults.get(traceId);
+    if (!result) return "";
+    if (result.valid) {
+      return `<span class="policy-badge verify-badge is-allow">VERIFIED</span><span class="mono-mini verify-meta">${escapeHtml(result.algorithm)} · ${escapeHtml(result.checked_steps)} steps checked</span>`;
+    }
+    return `<span class="policy-badge verify-badge is-deny">TAMPERED</span><span class="mono-mini verify-meta">${escapeHtml(result.algorithm)} · broken at step ${escapeHtml(result.broken_at_step ?? "?")}</span>`;
+  }
+
   function renderTraces() {
     if (!timelineEl || !consoleState) return;
     const policy = policyFilterEl ? policyFilterEl.value : "ALL";
@@ -118,9 +177,11 @@
             <div>
               <strong class="trace-id">${escapeHtml(trace.trace_id)}</strong>
               <span class="mono-mini">${trace.step_count} steps · ${trace.total_tokens} tokens · $${Number(trace.total_cost_usd || 0).toFixed(4)}</span>
+              ${verificationBadge(trace.trace_id)}
             </div>
             <div class="trace-policy-pills">
               ${(trace.policies || []).map((p) => `<span class="policy-badge ${policyClass(p)}">${escapeHtml(p)}</span>`).join("")}
+              <button type="button" class="cmd-btn trace-verify-btn" data-trace="${escapeHtml(trace.trace_id)}">Verify Chain</button>
             </div>
           </header>
           <div class="trace-steps">
@@ -133,6 +194,24 @@
     timelineEl.innerHTML = rows.length
       ? rows.join("")
       : '<p class="console-empty">No execution traces match the current filter.</p>';
+
+    timelineEl.querySelectorAll(".trace-verify-btn").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const traceId = btn.getAttribute("data-trace") || "";
+        if (!traceId) return;
+        try {
+          const res = await fetch(`/agent-console/traces/${encodeURIComponent(traceId)}/verify`, {
+            method: "POST",
+          });
+          if (!res.ok) return;
+          const report = await res.json();
+          verificationResults.set(traceId, report);
+          renderTraces();
+        } catch (_err) {
+          // Offline preview safe.
+        }
+      });
+    });
 
     timelineEl.querySelectorAll(".trace-step-toggle").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -193,6 +272,7 @@
           <span class="policy-badge ${policyClass(step.policy_decision)}">${escapeHtml(step.policy_decision)}</span>
           <span class="mono-mini">${Number(step.duration_ms || 0).toFixed(2)} ms</span>
           <span class="mono-mini">${escapeHtml(step.read_only ? "read-only" : "write")}</span>
+          <span class="mono-mini">mode ${escapeHtml(step.execution_mode || "APPROVE")}</span>
           <span class="mono-mini">tokens ${escapeHtml((step.token_usage || {}).total_tokens || 0)}</span>
           ${citations ? `<span class="mono-mini">citations ${citations}</span>` : ""}
           ${mcpLabel}
@@ -301,6 +381,8 @@
   function renderAll() {
     if (!consoleState) return;
     renderRouter(consoleState.router, consoleState.identity);
+    renderModeControls();
+    renderCheckpoints();
     renderTraces();
     renderApprovals();
     renderPlugins();
@@ -330,15 +412,54 @@
         } else {
           await refreshState();
         }
+        return data;
       }
     } catch (_err) {
       // Offline preview safe.
+    }
+    return null;
+  }
+
+  async function runCheckpointAction(action) {
+    if (!selectedCheckpoint) return;
+    const [threadId, checkpointId] = selectedCheckpoint.split("::");
+    if (!threadId || !checkpointId) return;
+    const data = await postAction("/agent-console/checkpoints/replay", {
+      thread_id: threadId,
+      checkpoint_id: checkpointId,
+      action,
+      approval_granted: false,
+    });
+    if (data && data.result && checkpointStatusEl) {
+      checkpointStatusEl.textContent = `${action}: ${data.result.status} · trace ${data.result.trace_id}`;
     }
   }
 
   policyFilterEl?.addEventListener("change", renderTraces);
   pluginFilterEl?.addEventListener("input", renderTraces);
   document.getElementById("agent-refresh-btn")?.addEventListener("click", refreshState);
+  document.querySelectorAll(".mode-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const mode = btn.getAttribute("data-agent-mode") || "APPROVE";
+      void postAction("/agent-console/execution-mode", { mode });
+    });
+  });
+  ghostToggleEl?.addEventListener("click", () => {
+    const next = !(consoleState && consoleState.ghost_mode);
+    void postAction("/agent-console/ghost-mode", { ghost_mode: next });
+  });
+  checkpointSelectEl?.addEventListener("change", () => {
+    selectedCheckpoint = checkpointSelectEl.value || "";
+    const disabled = !selectedCheckpoint;
+    if (checkpointResumeBtn) checkpointResumeBtn.disabled = disabled;
+    if (checkpointReplayBtn) checkpointReplayBtn.disabled = disabled;
+  });
+  checkpointResumeBtn?.addEventListener("click", () => {
+    void runCheckpointAction("resume");
+  });
+  checkpointReplayBtn?.addEventListener("click", () => {
+    void runCheckpointAction("replay");
+  });
   document.getElementById("agent-demo-run-btn")?.addEventListener("click", () => {
     void postAction("/agent-console/demo/run", {});
   });

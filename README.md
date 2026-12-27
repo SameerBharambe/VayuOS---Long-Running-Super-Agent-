@@ -9,6 +9,7 @@ Its central design thesis is simple: **language models should propose actions in
 ## Table of Contents
 
 - [v1.0-rc1 Production Stack (Serving, Console, Release Gates)](#v1-rc1-production-stack-serving-console-release-gates)
+- [Phase 5: Verifiability, Privacy & Durability](#phase-5-verifiability-privacy--durability)
 - [Verified vs. Optional Matrix](#verified-vs-optional-matrix)
 - [Standards & Ecosystem Comparison](#standards--ecosystem-comparison)
 1. [First-Principles Design Philosophy](#first-principles-design-philosophy)
@@ -109,6 +110,64 @@ All Compose services use `network_mode: host` and bind only to `127.0.0.1`. This
 | **Zep/Graphiti** | Bi-temporal knowledge graph memory | `GraphitiTemporalStore.query_as_of` provides point-in-time retrieval; superseded edges stay queryable |
 | **karpathy/autoresearch** | Keep-or-revert autonomous experiment loop (`program.md`, single editable surface, results ledger) | VayuOS `program.md` uses the same keep-or-revert discipline with a `results.tsv` ledger and six hard gates |
 | **OpenTelemetry GenAI + MCP** | Standard span naming and attributes | `runtime/otel_exporter.py` emits `execute_tool` spans with `gen_ai.*`, `mcp.*`, and `vayu.*` attributes |
+
+---
+
+## Phase 5: Verifiability, Privacy & Durability
+
+Phase 5 adds tamper-evident traces, zero-disk Ghost Mode, explicit execution modes, and durable MemoryLoop checkpoints. Release tag: `v1.2-rc1`.
+
+### Signed trace chains & verify CLI
+
+- Every `TraceStep` written through `TraceStore` is hash-chained (`prev_hash` -> SHA-256 `entry_hash`, `"GENESIS"` for step 1) and signed by a local device key.
+- `TraceChainSigner` uses **Ed25519** when `cryptography` is installed and falls back to **HMAC-SHA256** otherwise; the report always names the algorithm in use.
+- The device key lives outside the repository at `~/.vayuos/signing_key.json` (override with `VAYUOS_SIGNING_KEY_PATH`, chmod `0600` on POSIX). It is never committed. In-memory stores and Ghost Mode use ephemeral in-memory keys.
+- `verify_trace_chain(trace_path_or_steps, signer=...)` returns `valid`, `algorithm`, `checked_steps`, `broken_at_step`, and `reason`. It detects modified payloads, deleted steps, reordered steps, stripped chain metadata, and invalid signatures.
+
+```bash
+# Verify a trace JSONL file (exit 0 = VERIFIED, exit 1 = TAMPERED)
+PATH="$PWD/.venv/bin:$PATH" .venv/bin/python -m runtime.trace_verifier ~/.vayuos/traces/traces.jsonl --json
+
+# Or resolve a trace id from VAYUOS_TRACE_DIR (~/.vayuos/traces)
+PATH="$PWD/.venv/bin:$PATH" .venv/bin/python -m runtime.trace_verifier <trace_id> --json
+
+# Custom key file
+PATH="$PWD/.venv/bin:$PATH" .venv/bin/python -m runtime.trace_verifier <trace.jsonl> --json --key-file ~/.vayuos/signing_key.json
+```
+
+Sample valid report:
+
+```json
+{"valid": true, "algorithm": "ed25519", "checked_steps": 4, "broken_at_step": null, "reason": null}
+```
+
+Sample tampered report:
+
+```json
+{"valid": false, "algorithm": "ed25519", "checked_steps": 2, "broken_at_step": 2, "reason": "entry_hash mismatch at step 2: payload was modified"}
+```
+
+### Ghost Mode (zero-disk ephemeral sessions)
+
+- `ghost_mode=True` is available on `MemoryLoop`, `TraceStore`, `CheckpointStore`, and `AgentConsoleState` (the `/admin` console has a Ghost Mode toggle with a `GHOST · ZERO-DISK` indicator).
+- In Ghost Mode, traces, checkpoints, and memory updates stay in memory only: no JSONL trace, checkpoint file, or signing key is created or modified on disk.
+- `OtelExporter` outbound forwarding is skipped unless `VAYUOS_GHOST_OTEL_EXPORT=1` is explicitly set.
+- `purge_ghost_session(trace_id)` removes that session's trace, approvals, OTel spans, and checkpoints from memory.
+
+### Execution modes (`PLAN` / `APPROVE` / `AUTO`)
+
+- `ExecutionMode = Literal["PLAN", "APPROVE", "AUTO"]` (default `APPROVE`) lives in `runtime/policy_guard.py` and is propagated through `PluginRegistry`, `MemoryLoop`, and `AgentConsoleState`.
+- **PLAN**: every `read_only=False` action is denied (`DENY`). Read-only exploration only.
+- **APPROVE**: every write pauses in `ApprovalQueue` (`AWAIT_APPROVAL`) until approved once.
+- **AUTO**: non-destructive writes for plugins explicitly listed in `SandboxConfig.auto_approved_plugins` run automatically. Destructive actions (`db_mutation`, `form_submit`, `shell_exec`, `email_send`, `mcp_write`) and all other writes still pause for approval.
+- Each `TraceStep` records `execution_mode`; OTel spans carry `vayu.execution_mode`.
+
+### Durable checkpoints, resume & replay
+
+- `runtime/checkpoint_store.py` defines `Checkpoint` and `CheckpointStore` (local JSON files under `~/.vayuos/checkpoints`, override with `VAYUOS_CHECKPOINT_DIR`; memory-only when `ghost_mode=True`).
+- `MemoryLoop` saves a checkpoint after each completed stage (`as_of_retrieval`, `memory_act`, `memory_reflect`, `memory_maintain`).
+- `resume(thread_id, checkpoint_id=None)` skips completed stages before the checkpoint and re-runs downstream stages in the same trace. `replay_from(thread_id, checkpoint_id)` re-runs the checkpoint stage and downstream stages in a fresh `-replay-` trace.
+- The `/admin` Trace Inspector includes a checkpoint selector with Resume and Replay actions, a per-trace **Verify Chain** button (`VERIFIED` / `TAMPERED` badge with algorithm and checked step count), and the execution-mode switch.
 
 ---
 
@@ -385,7 +444,7 @@ Published frontier evaluations demonstrate why runtime verification is orthogona
 * **Security vs. Capability (`AgentDojo`):** ETH Zurich & Invariant Labs documented an *inverse scaling law* where stronger tool-using models achieve higher benign utility yet suffer higher indirect prompt-injection **Attack Success Rate** under baseline delimiter defenses. VayuOS's `ProvenanceEnvelope` eliminates taint laundering at the OS perimeter (`0.0% ASR` without degrading `100.0%` benign utility).
 * **Coding, Function Calling & Policy (`SWE-bench Verified`, `BFCL`, `Tau-bench`, `GAIA`):** Top proprietary and open-weight models (`Claude Sonnet/Opus`, `Gemini Pro/Flash`, `DeepSeek-V4`, `Qwen3-Coder`, `MiniMax-M2.5`) supply generative reasoning via [`FreeLLMPool`](gateway/free_llm_pool.py) / `LiteLLM`, while VayuOS contributes deterministic `stage_draft -> signed_commit` anti-TOCTOU locks, lossless `CCR` context compression (`-99.6%` log volume), AST-verified skill synthesis, and 3-estimator OPE promotion.
 
-> **Honest Scope Note:** All table scores above were executed live (`evaluation_mode: "deterministic_harness_audit"`, `ruff`: `0` errors, `mypy`: `0` issues across `81` files, `pytest`: `198 passed`, `node --test`: `3 passed`, golden eval: `25/25`). To run end-to-end generative `pass@1` sweeps over external HuggingFace/JSONL splits, add server-side free keys in `.env` and run `vayuos oss-benchmark --dataset <path.jsonl> --json`.
+> **Honest Scope Note:** All table scores above were executed live (`evaluation_mode: "deterministic_harness_audit"`, `ruff`: `0` errors, `mypy`: `0` issues across `83` files, `pytest`: `213 passed`, `node --test`: `3 passed`, golden eval: `25/25`). To run end-to-end generative `pass@1` sweeps over external HuggingFace/JSONL splits, add server-side free keys in `.env` and run `vayuos oss-benchmark --dataset <path.jsonl> --json`.
 
 ### Local Verification Pipeline
 

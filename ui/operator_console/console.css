@@ -966,3 +966,94 @@ body.is-embedded .console-header {
     gap: 6px;
   }
 }
+
+/* Phase 5: execution mode switch, Ghost Mode indicator, verify badge, checkpoints */
+.mode-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  background-color: var(--color-alabaster);
+}
+
+.mode-switch-label {
+  padding: 0 4px;
+  color: var(--color-slate);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.mode-btn {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  letter-spacing: 0.05em;
+  padding: 5px 9px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--color-slate);
+  cursor: pointer;
+}
+
+.mode-btn:hover,
+.mode-btn:focus-visible {
+  border-color: var(--color-teal);
+  color: var(--color-obsidian);
+}
+
+.mode-btn.is-active {
+  background-color: var(--color-obsidian);
+  color: var(--color-alabaster);
+  border-color: var(--color-obsidian);
+}
+
+.ghost-toggle.is-active {
+  border-color: var(--color-teal);
+  color: var(--color-teal);
+}
+
+.ghost-indicator {
+  border: 1px solid var(--color-teal);
+  color: var(--color-teal);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+}
+
+.agent-console.is-ghost .trace-inspector-panel {
+  border-color: var(--color-teal);
+}
+
+.verify-badge {
+  margin-left: 8px;
+}
+
+.verify-meta {
+  margin-left: 6px;
+}
+
+.trace-policy-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.checkpoint-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.checkpoint-bar .topbar-select {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.checkpoint-bar .cmd-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}

@@ -120,3 +120,11 @@ class ApprovalQueue:
         """Return every entry in creation order."""
         with self._lock:
             return list(self._entries.values())
+
+    def purge_trace(self, trace_id: str) -> int:
+        """Remove every in-memory entry for one trace id (ghost session purge)."""
+        with self._lock:
+            keys = [key for key in self._entries if key[0] == trace_id]
+            for key in keys:
+                del self._entries[key]
+            return len(keys)
