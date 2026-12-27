@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
 import shlex
 import subprocess
@@ -19,7 +20,9 @@ from pydantic import BaseModel, ConfigDict, Field
 from gateway.free_llm_pool import FreeLLMPool, SafePortalLLMStatus
 from ontology.taint_tracker import ProvenanceEnvelope
 from runtime.confidence_gate import ConfidenceGate
+from runtime.local_server_guard import assert_loopback_bind, install_local_server_guard
 from runtime.spec_compiler import SpecCompiler
+from serving.local_openai import create_local_serving_router
 from ui.agent_console import AgentConsoleState, create_agent_console_router
 from ui.portal_engine import (
     ExtractedDocument,
@@ -1503,7 +1506,16 @@ def create_ui_router(
             used_live_llm=res["used_live_llm"],
         )
 
-    router.include_router(create_agent_console_router(AgentConsoleState()))
+    console_state = AgentConsoleState()
+    router.include_router(create_agent_console_router(console_state))
+    router.include_router(
+        create_local_serving_router(
+            router=console_state.router,
+            trace_store=console_state.trace_store,
+            identity=console_state.identity,
+            local_only_default=lambda: console_state.local_only,
+        )
+    )
     return router
 
 
@@ -1529,4 +1541,18 @@ def create_ui_app(
     if hitl_app is not None:
         app.include_router(hitl_app.router)
     app.include_router(create_ui_router(ui_dir=ui_dir, wiki_dir=wiki_dir))
+    install_local_server_guard(app)
     return app
+
+
+def main() -> None:
+    """Boot the local UI and OpenAI-compatible serving app on a loopback address only."""
+    import uvicorn
+
+    bind_host = assert_loopback_bind(os.environ.get("VAYUOS_BIND_HOST", "127.0.0.1"))
+    port = int(os.environ.get("VAYUOS_PORT", "8080"))
+    uvicorn.run(create_ui_app(), host=bind_host, port=port)
+
+
+if __name__ == "__main__":
+    main()

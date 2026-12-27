@@ -1,0 +1,110 @@
+# VayuOS v1.0-rc1 local-first production stack.
+#
+# Profiles:
+#   (default)      vayuos  - local-first runtime bound strictly to 127.0.0.1
+#   local-llm      ollama  - local open weights (e.g. deepseek-r1:7b)
+#   observability  phoenix - self-hosted OpenTelemetry collector + trace UI
+#
+# All secrets are read from `.env` at run time. Nothing is baked into images.
+# `network_mode: host` is used so the runtime reaches Ollama and Phoenix on the
+# loopback interface only (UnifiedModelRouter rejects non-loopback local providers).
+
+name: vayuos
+
+services:
+  vayuos:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: vayuos:1.0-rc1
+    container_name: vayuos
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      VAYUOS_BIND_HOST: 127.0.0.1
+      VAYUOS_PORT: ${VAYUOS_PORT:-8080}
+      VAYUOS_LOCAL_ONLY: ${VAYUOS_LOCAL_ONLY:-1}
+      VAYUOS_LOCAL_SERVER_TOKEN: ${VAYUOS_LOCAL_SERVER_TOKEN:-}
+      VAYUOS_REQUIRE_INVITE: ${VAYUOS_REQUIRE_INVITE:-0}
+      VAYUOS_LOCAL_BASE_URL: ${VAYUOS_LOCAL_BASE_URL:-http://127.0.0.1:11434/v1}
+      VAYUOS_LOCAL_MODEL: ${VAYUOS_LOCAL_MODEL:-deepseek-r1:7b}
+      VAYUOS_LMSTUDIO_BASE_URL: ${VAYUOS_LMSTUDIO_BASE_URL:-}
+      VAYUOS_LMSTUDIO_MODEL: ${VAYUOS_LMSTUDIO_MODEL:-}
+      VAYUOS_CLOUD_BASE_URL: ${VAYUOS_CLOUD_BASE_URL:-}
+      VAYUOS_CLOUD_API_KEY: ${VAYUOS_CLOUD_API_KEY:-}
+      VAYUOS_CLOUD_MODEL: ${VAYUOS_CLOUD_MODEL:-}
+      VAYUOS_SKYVERN_BASE_URL: ${VAYUOS_SKYVERN_BASE_URL:-}
+      SKYVERN_API_KEY: ${SKYVERN_API_KEY:-}
+      HITL_SIGNING_SECRET: ${HITL_SIGNING_SECRET:-}
+      VAYUOS_DATA_DIR: /data
+      VAYUOS_OTEL_SDK_EXPORT: ${VAYUOS_OTEL_SDK_EXPORT:-0}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://127.0.0.1:6006/v1/traces}
+    volumes:
+      - vayuos_data:/data
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=3)",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  ollama:
+    profiles: ["local-llm"]
+    image: ollama/ollama:latest
+    container_name: vayuos-ollama
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      OLLAMA_HOST: 127.0.0.1:11434
+      OLLAMA_MODELS: /root/.ollama/models
+    volumes:
+      - ollama_models:/root/.ollama
+    healthcheck:
+      test: ["CMD-SHELL", "ollama list >/dev/null 2>&1 || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
+
+  phoenix:
+    profiles: ["observability"]
+    image: arizephoenix/phoenix:latest
+    container_name: vayuos-phoenix
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      PHOENIX_HOST: 127.0.0.1
+      PHOENIX_PORT: "6006"
+      PHOENIX_WORKING_DIR: /mnt/data
+      PHOENIX_TELEMETRY_ENABLED: "false"
+    volumes:
+      - phoenix_data:/mnt/data
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:6006/healthz', timeout=3)\" || exit 1",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+volumes:
+  vayuos_data:
+    name: vayuos_data
+  ollama_models:
+    name: vayuos_ollama_models
+  phoenix_data:
+    name: vayuos_phoenix_data

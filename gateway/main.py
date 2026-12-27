@@ -15,6 +15,7 @@ from gateway.hitl_server import SignalDispatcher, create_hitl_app
 from gateway.invite_auth import install_invite_middleware
 from ingest.backpressure_queue import BackpressureQueue
 from ingest.webhook_gateway import WebhookSecrets, create_ingest_router
+from runtime.local_server_guard import install_local_server_guard
 from ui.ui_server import mount_ui_on_app
 
 
@@ -61,6 +62,7 @@ def create_os_app(
             allow_headers=["Content-Type"],
         )
     install_invite_middleware(app, signing_secret=resolved_secret)
+    install_local_server_guard(app)
 
     mount_ui_on_app(
         app,
@@ -73,8 +75,12 @@ def create_os_app(
         return {
             "status": "ok",
             "version": "0.7.0",
+            "release": "v1.0-rc1",
             "surfaces": ["/", "/portal", "/admin"],
             "planes": ["ingest", "hitl", "a2a", "ui"],
+            "local_server_token_required": bool(
+                os.environ.get("VAYUOS_LOCAL_SERVER_TOKEN", "").strip()
+            ),
         }
 
     return app

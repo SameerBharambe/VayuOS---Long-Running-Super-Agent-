@@ -8,6 +8,9 @@ Its central design thesis is simple: **language models should propose actions in
 
 ## Table of Contents
 
+- [v1.0-rc1 Production Stack (Serving, Console, Release Gates)](#v1-rc1-production-stack-serving-console-release-gates)
+- [Verified vs. Optional Matrix](#verified-vs-optional-matrix)
+- [Standards & Ecosystem Comparison](#standards--ecosystem-comparison)
 1. [First-Principles Design Philosophy](#first-principles-design-philosophy)
 2. [System Architecture (7 Isolated Planes)](#system-architecture-7-isolated-planes)
 3. [Plane-by-Plane Engineering Specification](#plane-by-plane-engineering-specification)
@@ -18,6 +21,89 @@ Its central design thesis is simple: **language models should propose actions in
 8. [Repository Layout](#repository-layout)
 9. [Verification Gates & Apples-to-Apples Benchmarks](#verification-gates--apples-to-apples-benchmarks)
 10. [License & Ownership](#license--ownership)
+
+---
+
+## v1.0-rc1 Production Stack (Serving, Console, Release Gates)
+
+**VayuOS v1.0-rc1** packages the Phase 1-3 runtime as a local-first, loopback-only production stack: one OpenAI-compatible serving endpoint, one `/admin` Agent Console, strict file/network/shell policy, and determinism-gated CI.
+
+```mermaid
+flowchart LR
+    UI["UI Console (/admin Agent Console)<br/>Trace Inspector · Registry · Approvals"] --> GUARD["LocalServerGuard<br/>127.0.0.1 bind · Host check · Bearer token"]
+    GUARD --> POLICY["PolicyGuard + AgentIdentity<br/>file / network / shell allowlists · scopes"]
+    POLICY --> REG["PluginRegistry / MCP Adapter<br/>CircuitBreaker · per-step timeout · budgets"]
+    REG --> LOOP["MemoryLoop<br/>Graphiti bi-temporal + Supermemory RRF"]
+    REG --> ROUTER["UnifiedModelRouter<br/>Ollama / LM Studio first · governed cloud fallback"]
+    LOOP --> ROUTER
+    ROUTER --> TRACE["TraceStore (redacted JSONL)<br/>+ OTelExporter (gen_ai.* / mcp.* / vayu.*)"]
+    REG --> TRACE
+```
+
+The serving path is `POST /v1/chat/completions` (plus `GET /v1/models`), backed by `serving/local_openai.py` and `UnifiedModelRouter`. Requests carry `local_only` (default from `VAYUOS_LOCAL_ONLY=1`). When `local_only=true`, the router never attempts a cloud provider. If no loopback Ollama / LM Studio endpoint answers, it fails closed with `503 local_only_unavailable`. Every call writes a redacted trace step (input secrets become `[REDACTED]`) and can be mirrored to OpenTelemetry spans.
+
+**Quickstart (copy-paste):**
+
+```bash
+# 1. Local dev (loopback only)
+python -m venv .venv
+PATH="$PWD/.venv/bin:$PATH" pip install -e ".[dev]"
+export VAYUOS_LOCAL_SERVER_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(24))')"
+VAYUOS_LOCAL_ONLY=1 python -m ui.ui_server
+# Open http://127.0.0.1:8080/admin and send  Authorization: Bearer $VAYUOS_LOCAL_SERVER_TOKEN
+# (use a local reverse proxy or header-injecting client; leave the token empty for open local dev)
+
+# 2. Direct OpenAI-compatible serving check
+curl -s http://127.0.0.1:8080/v1/chat/completions \
+  -H "Authorization: Bearer $VAYUOS_LOCAL_SERVER_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"messages":[{"role":"user","content":"hello"}],"local_only":true}'
+
+# 3. Golden eval (all 5 categories must score 1.0)
+PATH="$PWD/.venv/bin:$PATH" python eval/agent_golden_eval.py
+
+# 4. Docker Compose profiles (secrets stay in .env, never in images)
+cp .env.example .env   # set VAYUOS_LOCAL_SERVER_TOKEN (16+ chars)
+docker compose up -d --build                                # vayuos on 127.0.0.1:8080
+docker compose --profile local-llm up -d ollama             # + Ollama on 127.0.0.1:11434
+docker compose --profile local-llm exec ollama ollama pull deepseek-r1:7b
+docker compose --profile observability up -d phoenix        # + Phoenix UI/OTLP on 127.0.0.1:6006
+```
+
+All Compose services use `network_mode: host` and bind only to `127.0.0.1`. This lets `UnifiedModelRouter` keep its loopback-only rule for local providers. The `vayuos` service runs as non-root user `vayuos` (UID 10001), keeps `/data` in a named volume, and exposes a `/healthz` healthcheck.
+
+### Verified vs. Optional Matrix
+
+| Capability | Status | Notes |
+| :--- | :--- | :--- |
+| PolicyGuard allowlists + nested payload scan | **Verified (built-in, tested)** | File, network, shell, MCP write gates covered by pytest + golden eval |
+| AgentIdentity scopes + per-trace token/cost budgets | **Verified (built-in, tested)** | Enforced in `PluginRegistry` and `UnifiedModelRouter` |
+| CircuitBreaker + per-step timeout | **Verified (built-in, tested)** | Trips after 3 failures; `OPEN -> HALF_OPEN -> CLOSED` |
+| ApprovalQueue (`Approve Once` / `Deny`) | **Verified (built-in, tested)** | Single-use entries surfaced in `/admin` Agent Console |
+| MCP JSON-RPC adapter (`mcp.*`) | **Verified (built-in, tested)** | Tested against real local JSON-RPC servers; clean `unload()` |
+| Redacted JSONL traces + OTel span model | **Verified (built-in, tested)** | Built-in exporter; zero crash when SDK is absent |
+| OpenAI-compatible `/v1/chat/completions`, `/v1/models` | **Verified (built-in, tested)** | Local-first; client `local_only`; fail-closed 503; budget 402 |
+| LocalServerGuard (loopback Host + bearer token) | **Verified (built-in, tested)** | Enabled when `VAYUOS_LOCAL_SERVER_TOKEN` is set |
+| Agent Console (`/admin`) | **Verified by API + markup tests** | Visual browser screenshot not run in CI |
+| Golden eval (25 cases, 5 categories) | **Verified (built-in, tested)** | Gate 6; all categories must score 1.0 |
+| Ollama / LM Studio local models | **Optional external install** | Start Ollama (`local-llm` profile) and pull a model |
+| Phoenix / OTLP collector | **Optional external install** | `observability` profile; install `pip install -e ".[otel]"` for SDK forwarding |
+| Skyvern or Playwright browser backend | **Optional external install** | `pip install -e ".[browser]"` or run Skyvern; clear error when missing |
+| Docker / Docker Compose stack | **Provided; not executed in this VM** | YAML validated; run `docker compose config` and `up` on a Docker host |
+
+### Standards & Ecosystem Comparison
+
+| Project / Standard | Primary Focus | VayuOS Relationship |
+| :--- | :--- | :--- |
+| **OpenAI Agents SDK** | Agent loop, tools, handoffs, tracing | VayuOS adds deterministic policy, per-trace budgets, and single-use human approval ahead of tools; exposes OpenAI-compatible `/v1/*` endpoints |
+| **Google ADK** | Agent definitions, multi-agent orchestration, evals | VayuOS keeps a compact typed runtime instead of a framework and gates releases with a 25-case deterministic eval |
+| **NVIDIA NemoClaw / OpenShell** | Policy-controlled access to files, network, credentials, tools | `PolicyGuard`, `SandboxConfig`, and `AgentIdentity` scopes implement the same allowlist-first model locally |
+| **DeepSeek Harness (`dsh`)** | Everything-is-a-plugin composition, step trace UI, scheduled tasks | `PluginRegistry` supports register/unregister with zero orphaned state; `/admin` Agent Console shows step traces, breaker badges, and schema previews |
+| **Skyvern** | Natural-language browser action harness + MCP | `browser_automation` supports Skyvern `act`/`extract` and CDP attach behind `AWAIT_APPROVAL`; stay optional |
+| **Mem0** | Managed/extracted agent memory | VayuOS uses `SupermemoryStore` + RRF fusion with quarantine before canonical promotion |
+| **Zep/Graphiti** | Bi-temporal knowledge graph memory | `GraphitiTemporalStore.query_as_of` provides point-in-time retrieval; superseded edges stay queryable |
+| **karpathy/autoresearch** | Keep-or-revert autonomous experiment loop (`program.md`, single editable surface, results ledger) | VayuOS `program.md` uses the same keep-or-revert discipline with a `results.tsv` ledger and six hard gates |
+| **OpenTelemetry GenAI + MCP** | Standard span naming and attributes | `runtime/otel_exporter.py` emits `execute_tool` spans with `gen_ai.*`, `mcp.*`, and `vayu.*` attributes |
 
 ---
 
@@ -294,21 +380,26 @@ Published frontier evaluations demonstrate why runtime verification is orthogona
 * **Security vs. Capability (`AgentDojo`):** ETH Zurich & Invariant Labs documented an *inverse scaling law* where stronger tool-using models achieve higher benign utility yet suffer higher indirect prompt-injection **Attack Success Rate** under baseline delimiter defenses. VayuOS's `ProvenanceEnvelope` eliminates taint laundering at the OS perimeter (`0.0% ASR` without degrading `100.0%` benign utility).
 * **Coding, Function Calling & Policy (`SWE-bench Verified`, `BFCL`, `Tau-bench`, `GAIA`):** Top proprietary and open-weight models (`Claude Sonnet/Opus`, `Gemini Pro/Flash`, `DeepSeek-V4`, `Qwen3-Coder`, `MiniMax-M2.5`) supply generative reasoning via [`FreeLLMPool`](gateway/free_llm_pool.py) / `LiteLLM`, while VayuOS contributes deterministic `stage_draft -> signed_commit` anti-TOCTOU locks, lossless `CCR` context compression (`-99.6%` log volume), AST-verified skill synthesis, and 3-estimator OPE promotion.
 
-> **Honest Scope Note:** All table scores above were executed live (`evaluation_mode: "deterministic_harness_audit"`, `ruff`: `0` errors, `mypy`: `0` issues across `65` files, `pytest`: `166 passed`, `node --test`: `3 passed`). To run end-to-end generative `pass@1` sweeps over external HuggingFace/JSONL splits, add server-side free keys in `.env` and run `vayuos oss-benchmark --dataset <path.jsonl> --json`.
+> **Honest Scope Note:** All table scores above were executed live (`evaluation_mode: "deterministic_harness_audit"`, `ruff`: `0` errors, `mypy`: `0` issues across `81` files, `pytest`: `195 passed`, `node --test`: `3 passed`, golden eval: `25/25`). To run end-to-end generative `pass@1` sweeps over external HuggingFace/JSONL splits, add server-side free keys in `.env` and run `vayuos oss-benchmark --dataset <path.jsonl> --json`.
 
 ### Local Verification Pipeline
 
 ```bash
-# Python lint, strict type-checking, workspace diagnostics, OSS benchmark, and full test waves
-ruff check .
-mypy domain_pack compliance billing ontology ingest gateway ui bridge runtime memory serving eval
-vayuos doctor --json
-vayuos oss-benchmark --json
-pytest
+# Gate 1-3: Python tests, lint, strict type-checking
+PATH="$PWD/.venv/bin:$PATH" .venv/bin/pytest -q
+.venv/bin/ruff check .
+.venv/bin/mypy domain_pack compliance billing ontology ingest gateway ui bridge runtime memory serving eval
 
-# Strict TypeScript check & SwarmRunner Node tests
+# Gate 4-5: Strict TypeScript check & SwarmRunner Node tests
 npx tsc --noEmit
 node --test tests/ts/swarm_runner.test.mjs
+
+# Gate 6: Golden eval (all categories must score 1.0)
+PATH="$PWD/.venv/bin:$PATH" .venv/bin/python eval/agent_golden_eval.py
+
+# Extra diagnostics
+PATH="$PWD/.venv/bin:$PATH" vayuos doctor --json
+PATH="$PWD/.venv/bin:$PATH" vayuos oss-benchmark --json
 ```
 
 See [`prompts/MASTER_PRODUCT_BUILD_AND_TEST.md`](prompts/MASTER_PRODUCT_BUILD_AND_TEST.md) for the single-prompt feature build and verification specification.

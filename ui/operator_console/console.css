@@ -802,6 +802,7 @@ body.is-embedded .console-header {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
+  align-items: center;
   gap: 8px;
   padding: 5px 8px;
   border: 1px solid var(--hairline);
@@ -809,6 +810,31 @@ body.is-embedded .console-header {
   background-color: var(--color-alabaster);
   font-family: var(--font-mono);
   font-size: 0.72rem;
+}
+
+.citation-link {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--color-teal);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+  word-break: break-all;
+  text-align: left;
+}
+
+.citation-link:hover,
+.citation-link:focus-visible {
+  color: var(--color-obsidian);
+}
+
+.breaker-badge {
+  border-left-width: 3px;
+  font-weight: 500;
+  letter-spacing: 0.03em;
 }
 
 .approval-card {
@@ -907,5 +933,36 @@ body.is-embedded .console-header {
   .agent-grid,
   .trace-step-details {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .router-bar {
+    gap: 12px;
+  }
+
+  .router-bar-actions {
+    width: 100%;
+  }
+
+  .router-bar-actions .cmd-btn,
+  .router-bar-actions .swipe-btn {
+    flex: 1 1 auto;
+  }
+
+  .trace-filters {
+    width: 100%;
+  }
+
+  .trace-filter-input {
+    flex: 1 1 140px;
+  }
+
+  .plugin-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .approval-controls {
+    gap: 6px;
   }
 }

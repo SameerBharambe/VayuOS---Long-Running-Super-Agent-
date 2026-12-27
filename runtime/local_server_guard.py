@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import hmac
 import json
+import os
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 from urllib.parse import urlsplit
 
+from fastapi import FastAPI
 from pydantic import BaseModel, Field
 
 LOOPBACK_HOSTS: frozenset[str] = frozenset({"127.0.0.1", "localhost", "::1"})
@@ -48,7 +50,9 @@ class LocalServerGuard(BaseModel):
         """Reject non-loopback bind hosts at construction time."""
         self.bind_host = assert_loopback_bind(self.bind_host)
 
-    def validate_headers(self, headers: Mapping[str, str]) -> HeaderCheck:
+    def validate_headers(
+        self, headers: Mapping[str, str], *, require_token: bool = True
+    ) -> HeaderCheck:
         """Reject missing or foreign Host headers and missing or wrong bearer tokens."""
         lower = {key.lower(): value for key, value in headers.items()}
         host_header = lower.get("host", "").strip()
@@ -63,6 +67,8 @@ class LocalServerGuard(BaseModel):
                 status_code=403,
                 reason="Host header not allowed (possible DNS rebinding).",
             )
+        if not require_token:
+            return HeaderCheck(allowed=True, status_code=200, reason="OK")
 
         auth_header = lower.get("authorization", "").strip()
         expected = f"Bearer {self.bearer_token}"
@@ -76,11 +82,18 @@ class LocalServerGuard(BaseModel):
 
 
 class LocalGuardMiddleware:
-    """ASGI middleware that enforces LocalServerGuard on local inference servers."""
+    """ASGI middleware that enforces LocalServerGuard on local-only servers."""
 
-    def __init__(self, app: ASGIApp, *, guard: LocalServerGuard) -> None:
+    def __init__(
+        self,
+        app: ASGIApp,
+        *,
+        guard: LocalServerGuard,
+        exempt_paths: tuple[str, ...] = ("/healthz",),
+    ) -> None:
         self.app = app
         self.guard = guard
+        self.exempt_paths = exempt_paths
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope.get("type") != "http":
@@ -92,7 +105,8 @@ class LocalGuardMiddleware:
         for key, value in raw_headers:
             headers[key.decode("latin-1")] = value.decode("latin-1")
 
-        check = self.guard.validate_headers(headers)
+        path = str(scope.get("path", ""))
+        check = self.guard.validate_headers(headers, require_token=path not in self.exempt_paths)
         if not check.allowed:
             body = json.dumps({"detail": check.reason}).encode("utf-8")
             await send(
@@ -109,3 +123,31 @@ class LocalGuardMiddleware:
             return
 
         await self.app(scope, receive, send)
+
+
+_LOCAL_SERVER_EXEMPT_PATHS: tuple[str, ...] = ("/healthz",)
+
+
+def install_local_server_guard(
+    app: FastAPI,
+    *,
+    bearer_token: str | None = None,
+    bind_host: str = "127.0.0.1",
+    exempt_paths: tuple[str, ...] = _LOCAL_SERVER_EXEMPT_PATHS,
+) -> LocalServerGuard | None:
+    """Install loopback Host + bearer-token enforcement when a token is configured.
+
+    The token comes from `bearer_token` or `VAYUOS_LOCAL_SERVER_TOKEN`. When neither is set,
+    the app keeps its existing open local-development behavior.
+    """
+    raw_token = (
+        bearer_token
+        if bearer_token is not None
+        else os.environ.get("VAYUOS_LOCAL_SERVER_TOKEN", "")
+    )
+    token = raw_token.strip()
+    if not token:
+        return None
+    guard = LocalServerGuard(bearer_token=token, bind_host=bind_host)
+    app.add_middleware(LocalGuardMiddleware, guard=guard, exempt_paths=exempt_paths)
+    return guard

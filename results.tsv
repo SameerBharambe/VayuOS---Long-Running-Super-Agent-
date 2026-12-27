@@ -1,0 +1,4 @@
+cycle	commit	decision	pytest	ruff	mypy	tsc	node	golden	note
+phase2-baseline	6c837cac4aff	keep	189 passed	0	0 (80 files)	0	3 passed	25/25	Phase 2 baseline before Phase 3 work
+phase3-preflight	6c837cac4aff	keep	189 passed	0	0 (80 files)	0	3 passed	25/25	Verify Phase 1/2 modules and clean worktree
+phase3-v1.0-rc1	v1.0-rc1	keep	195 passed	0	0 (81 files)	0	3 passed	25/25	Local OpenAI serving + guard smoke 200/401/403, assets 0x404, compose YAML ok (no Docker CLI), browser screenshot skipped (no Playwright)

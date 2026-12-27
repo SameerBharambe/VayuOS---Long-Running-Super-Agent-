@@ -39,6 +39,21 @@
     return `${Math.min(100, Math.round((used / max) * 100))}%`;
   }
 
+  function citationHref(ref) {
+    const sourceId = String((ref && ref.source_id) || "");
+    return /^https?:\/\//i.test(sourceId) ? sourceId : "";
+  }
+
+  function renderCitation(ref) {
+    const sourceId = escapeHtml((ref && ref.source_id) || "");
+    const href = citationHref(ref);
+    const link = href
+      ? `<a class="citation-link" href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer" title="Open citation source">${sourceId}</a>`
+      : `<button type="button" class="citation-link citation-copy" data-citation="${sourceId}" title="Copy citation reference">${sourceId}</button>`;
+    const meta = `${escapeHtml((ref && ref.source_type) || "entry")}${ref && ref.page ? ` · page ${escapeHtml(ref.page)}` : ""}${ref && ref.bbox ? ` · bbox [${ref.bbox.map((n) => Number(n).toFixed(2)).join(", ")}]` : ""}`;
+    return `<li class="citation-item">${link}<span class="mono-mini">${meta}</span></li>`;
+  }
+
   function renderRouter(router, identity) {
     if (!router) return;
     const provider = router.active_provider;
@@ -127,6 +142,19 @@
         renderTraces();
       });
     });
+
+    timelineEl.querySelectorAll(".citation-copy").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const value = btn.getAttribute("data-citation") || "";
+        if (!value || !navigator.clipboard) return;
+        navigator.clipboard
+          .writeText(value)
+          .then(() => {
+            btn.textContent = "Copied";
+          })
+          .catch(() => {});
+      });
+    });
   }
 
   function renderStep(traceId, step) {
@@ -151,12 +179,7 @@
             <div class="trace-detail-col trace-citations">
               <p class="trace-detail-label">CITATION REFS</p>
               <ul class="citation-list">
-                ${(step.citation_refs || []).map((ref) => `
-                  <li class="citation-item">
-                    <code>${escapeHtml(ref.source_id)}</code>
-                    <span class="mono-mini">${escapeHtml(ref.source_type || "entry")}${ref.page ? ` · page ${escapeHtml(ref.page)}` : ""}${ref.bbox ? ` · bbox [${ref.bbox.map((n) => Number(n).toFixed(2)).join(", ")}]` : ""}</span>
-                  </li>
-                `).join("")}
+                ${(step.citation_refs || []).map((ref) => renderCitation(ref)).join("")}
               </ul>
             </div>` : ""}
           ${step.error ? `<div class="trace-detail-col"><p class="trace-detail-label">ERROR</p><pre class="trace-json">${escapeHtml(step.error)}</pre></div>` : ""}
@@ -246,7 +269,7 @@
           </div>
           <div class="plugin-badges">
             <span class="policy-badge ${plugin.read_only ? "is-allow" : "is-await"}">${escapeHtml(plugin.capability_badge)}</span>
-            <span class="policy-badge ${breakerClass(plugin.breaker_state)}">BREAKER ${escapeHtml(plugin.breaker_state)}</span>
+            <span class="policy-badge breaker-badge ${breakerClass(plugin.breaker_state)}" aria-label="Circuit breaker state ${escapeHtml(plugin.breaker_state)}">BREAKER ${escapeHtml(plugin.breaker_state)}</span>
             ${plugin.is_mcp ? '<span class="policy-badge is-mcp">MCP</span>' : ""}
             <span class="mono-mini">${escapeHtml((plugin.capabilities || []).join(", "))}</span>
           </div>
