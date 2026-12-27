@@ -1051,3 +1051,81 @@ body.is-embedded .console-header {
   opacity: 0.45;
   cursor: not-allowed;
 }
+
+/* Phase 6: skills registry + narrow-layout overflow guards */
+.agent-console .panel,
+.agent-grid > *,
+.trace-card-head > div {
+  min-width: 0;
+}
+
+.skills-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 12px;
+}
+
+.skill-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--hairline);
+  border-radius: 5px;
+  background-color: var(--color-alabaster);
+}
+
+.skill-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.skill-name {
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  word-break: break-word;
+}
+
+.skill-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.skill-desc {
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.45;
+  color: var(--color-slate);
+}
+
+.skill-instructions summary {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--color-teal);
+  cursor: pointer;
+}
+
+.skill-instructions .trace-json {
+  margin-top: 6px;
+}
+
+.skill-attach-btn {
+  align-self: flex-start;
+}
+
+@media (max-width: 640px) {
+  .mode-switch {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .mode-btn {
+    flex: 1 1 auto;
+  }
+}

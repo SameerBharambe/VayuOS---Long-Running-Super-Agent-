@@ -10,6 +10,7 @@ Its central design thesis is simple: **language models should propose actions in
 
 - [v1.0-rc1 Production Stack (Serving, Console, Release Gates)](#v1-rc1-production-stack-serving-console-release-gates)
 - [Phase 5: Verifiability, Privacy & Durability](#phase-5-verifiability-privacy--durability)
+- [Phase 6: Skills, Multi-Agent Guardrails & UI Audit](#phase-6-skills-multi-agent-guardrails--ui-audit)
 - [Verified vs. Optional Matrix](#verified-vs-optional-matrix)
 - [Standards & Ecosystem Comparison](#standards--ecosystem-comparison)
 1. [First-Principles Design Philosophy](#first-principles-design-philosophy)
@@ -168,6 +169,31 @@ Sample tampered report:
 - `MemoryLoop` saves a checkpoint after each completed stage (`as_of_retrieval`, `memory_act`, `memory_reflect`, `memory_maintain`).
 - `resume(thread_id, checkpoint_id=None)` skips completed stages before the checkpoint and re-runs downstream stages in the same trace. `replay_from(thread_id, checkpoint_id)` re-runs the checkpoint stage and downstream stages in a fresh `-replay-` trace.
 - The `/admin` Trace Inspector includes a checkpoint selector with Resume and Replay actions, a per-trace **Verify Chain** button (`VERIFIED` / `TAMPERED` badge with algorithm and checked step count), and the execution-mode switch.
+
+---
+
+## Phase 6: Skills, Multi-Agent Guardrails & UI Audit
+
+Phase 6 adds file-based Markdown skills, a goal-driven multi-agent orchestrator with narrowed identities, and a live `/admin` Agent Console audit. Release tag: `v1.3-rc1`.
+
+### File-based skills (`skills/*/SKILL.md`)
+
+- `runtime/skills_loader.py` discovers and parses `skills/<name>/SKILL.md` frontmatter (`name`, `description`, `allowed_plugins`, `read_only`) and the Markdown playbook body. Paths must stay inside `skills/`; traversal, symlink escapes, and malformed frontmatter raise `SkillLoadError`.
+- Starter skills: `skills/as_of_audit/SKILL.md` (point-in-time, citation-grounded audit) and `skills/trace_integrity/SKILL.md` (verify hash-chained traces). Both are read-only.
+- `PluginRegistry.attach_skill(skill)` attaches a skill only when all of its `allowed_plugins` are registered. The `/admin` Agent Console lists discovered skills under **Skills Registry**, shows `READ-ONLY`, `ATTACHED` / `DETACHED`, and attaches on demand through `POST /agent-console/skills/attach`.
+
+### Goal-driven multi-agent orchestrator (`runtime/multi_agent.py`)
+
+- `GoalSpec` holds `goal`, `max_turns` (1..100), `success_criteria` (for example `answer=done` or `researcher.entries`), `allowed_sub_agents`, and `execution_mode`.
+- `SubAgentSpec` binds a sub-agent name and `AgentIdentity` to one registry plugin call. `MultiAgentOrchestrator.run(...)` uses the shared `TraceStore` and `trace_id`, so every sub-agent step runs through `PolicyGuard`, the circuit breaker, `ApprovalQueue`, hash-chained trace signing, and OTel span export.
+- `verify_narrowed_identity(parent, child)` and `narrow_identity(...)` reject scope, tenant, token, or cost escalation with `PrivilegeEscalationDenied` (decision `DENY`).
+- The loop stops on `goal_achieved`, `abstained`, `denied`, `awaiting_approval`, `budget_exceeded` (including the `max_turns` cap and plugin budget cap), or `error`. `MAX_DEPTH = 2` is a hard cap; deeper runs return `denied`.
+
+### `/admin` UI audit
+
+- The console was started on `127.0.0.1` with a test token and audited over live HTTP: browser cookie sign-in, all `/ui/*` assets, every `/agent-console/*` route, mode switch, Ghost Mode, chain verification, checkpoint replay, skills attach, and session purge returned HTTP 200 with valid JSON (zero 4xx/5xx).
+- Playwright/Chromium is not installed in this environment, so real browser screenshots and console-error capture were skipped. Static checks covered JS syntax (`node --check`) and every `getElementById` target in `agent_console.js` exists in `/admin`.
+- Visual refinements: compact Skills Registry cards with subtle pills, overflow guards (`min-width: 0`) for trace cards and panels, and a wrapped full-width mode switch at narrow widths.
 
 ---
 
@@ -444,7 +470,7 @@ Published frontier evaluations demonstrate why runtime verification is orthogona
 * **Security vs. Capability (`AgentDojo`):** ETH Zurich & Invariant Labs documented an *inverse scaling law* where stronger tool-using models achieve higher benign utility yet suffer higher indirect prompt-injection **Attack Success Rate** under baseline delimiter defenses. VayuOS's `ProvenanceEnvelope` eliminates taint laundering at the OS perimeter (`0.0% ASR` without degrading `100.0%` benign utility).
 * **Coding, Function Calling & Policy (`SWE-bench Verified`, `BFCL`, `Tau-bench`, `GAIA`):** Top proprietary and open-weight models (`Claude Sonnet/Opus`, `Gemini Pro/Flash`, `DeepSeek-V4`, `Qwen3-Coder`, `MiniMax-M2.5`) supply generative reasoning via [`FreeLLMPool`](gateway/free_llm_pool.py) / `LiteLLM`, while VayuOS contributes deterministic `stage_draft -> signed_commit` anti-TOCTOU locks, lossless `CCR` context compression (`-99.6%` log volume), AST-verified skill synthesis, and 3-estimator OPE promotion.
 
-> **Honest Scope Note:** All table scores above were executed live (`evaluation_mode: "deterministic_harness_audit"`, `ruff`: `0` errors, `mypy`: `0` issues across `83` files, `pytest`: `213 passed`, `node --test`: `3 passed`, golden eval: `25/25`). To run end-to-end generative `pass@1` sweeps over external HuggingFace/JSONL splits, add server-side free keys in `.env` and run `vayuos oss-benchmark --dataset <path.jsonl> --json`.
+> **Honest Scope Note:** All table scores above were executed live (`evaluation_mode: "deterministic_harness_audit"`, `ruff`: `0` errors, `mypy`: `0` issues across `85` files, `pytest`: `218 passed`, `node --test`: `3 passed`, golden eval: `25/25`). To run end-to-end generative `pass@1` sweeps over external HuggingFace/JSONL splits, add server-side free keys in `.env` and run `vayuos oss-benchmark --dataset <path.jsonl> --json`.
 
 ### Local Verification Pipeline
 

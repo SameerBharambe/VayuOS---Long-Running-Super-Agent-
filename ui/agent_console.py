@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, status
@@ -23,6 +24,13 @@ from runtime.policy_guard import (
     ExecutionMode,
     PolicyGuard,
     SandboxConfig,
+)
+from runtime.skills_loader import (
+    SkillDefinition,
+    SkillLoadError,
+    default_skills_dir,
+    discover_skills,
+    load_skill,
 )
 from runtime.trace_store import TraceStep, TraceStore
 from runtime.trace_verifier import VerificationReport, verify_trace_chain
@@ -88,6 +96,7 @@ class AgentConsoleState:
         local_only: bool | None = None,
         ghost_mode: bool = False,
         execution_mode: ExecutionMode | None = None,
+        skills_dir: str | Path | None = None,
     ) -> None:
         self.approval_queue = approval_queue if approval_queue is not None else ApprovalQueue()
         self.trace_store = trace_store if trace_store is not None else TraceStore()
@@ -121,6 +130,8 @@ class AgentConsoleState:
             self.registry = registry
             if self.registry.approval_queue is None:
                 self.registry.approval_queue = self.approval_queue
+        self.skills_dir = Path(skills_dir) if skills_dir is not None else default_skills_dir()
+        self.available_skills: list[SkillDefinition] = discover_skills(self.skills_dir)
         self.policy_guard = (
             policy_guard
             if policy_guard is not None
@@ -208,6 +219,39 @@ class AgentConsoleState:
                     }
                 )
         return items
+
+    def attach_skill(self, name: str) -> SkillDefinition:
+        """Load a skill from disk and attach it to the registry (idempotent)."""
+        for skill in self.registry.skills():
+            if skill.name == name:
+                return skill
+        skill = load_skill(name, self.skills_dir)
+        self.registry.attach_skill(skill)
+        if all(existing.name != skill.name for existing in self.available_skills):
+            self.available_skills.append(skill)
+        return skill
+
+    def skill_views(self) -> list[dict[str, Any]]:
+        """Return discovered and attached skills with real attachment state."""
+        attached = {skill.name for skill in self.registry.skills()}
+        views: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for skill in [*self.available_skills, *self.registry.skills()]:
+            if skill.name in seen:
+                continue
+            seen.add(skill.name)
+            views.append(
+                {
+                    "name": skill.name,
+                    "description": skill.description,
+                    "allowed_plugins": skill.allowed_plugins,
+                    "read_only": skill.read_only,
+                    "attached": skill.name in attached,
+                    "path": skill.path,
+                    "instructions": skill.instructions,
+                }
+            )
+        return views
 
     def run_checkpoint_action(
         self,
@@ -392,6 +436,7 @@ class AgentConsoleState:
             "ghost_mode": self.ghost_mode,
             "ghost_otel_export": self.ghost_otel_export,
             "checkpoints": self.checkpoint_list(),
+            "skills": self.skill_views(),
             "otel": {
                 "service_name": self.otel_exporter.service_name,
                 "conventions": ["gen_ai.*", "mcp.*", "vayu.*"],
@@ -488,6 +533,14 @@ class GhostPurgeRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     trace_id: str = Field(min_length=1)
+
+
+class SkillAttachRequest(BaseModel):
+    """Attach one discovered Markdown skill to the console registry."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1)
 
 
 def create_agent_console_router(state: AgentConsoleState | None = None) -> APIRouter:
@@ -591,5 +644,21 @@ def create_agent_console_router(state: AgentConsoleState | None = None) -> APIRo
     async def purge_ghost(payload: GhostPurgeRequest) -> dict[str, Any]:
         purged = console_state.purge_ghost_session(payload.trace_id)
         return {"purged": purged, **console_state.snapshot()}
+
+    @router.post("/skills/attach")
+    async def attach_skill(payload: SkillAttachRequest) -> dict[str, Any]:
+        try:
+            console_state.attach_skill(payload.name)
+        except SkillLoadError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=str(exc),
+            ) from exc
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(exc),
+            ) from exc
+        return console_state.snapshot()
 
     return router

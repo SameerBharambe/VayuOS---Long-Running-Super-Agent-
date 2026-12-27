@@ -9,6 +9,8 @@
   const pluginFilterEl = document.getElementById("trace-plugin-filter");
   const approvalCountEl = document.getElementById("approval-count");
   const pluginCountEl = document.getElementById("plugin-registry-count");
+  const skillsListEl = document.getElementById("skills-list");
+  const skillsCountEl = document.getElementById("skills-count");
   const consoleSectionEl = document.getElementById("agent-console");
   const ghostToggleEl = document.getElementById("agent-ghost-toggle");
   const ghostIndicatorEl = document.getElementById("agent-ghost-indicator");
@@ -378,6 +380,42 @@
     });
   }
 
+  function renderSkills() {
+    if (!skillsListEl || !consoleState) return;
+    const skills = consoleState.skills || [];
+    if (skillsCountEl) {
+      const attached = skills.filter((skill) => skill.attached).length;
+      skillsCountEl.textContent = `${attached}/${skills.length} attached`;
+    }
+    skillsListEl.innerHTML = skills.length
+      ? skills.map((skill) => `
+        <article class="skill-card">
+          <div class="skill-card-head">
+            <strong class="skill-name">${escapeHtml(skill.name)}</strong>
+            <div class="skill-badges">
+              <span class="policy-badge ${skill.read_only ? "is-allow" : "is-await"}">${skill.read_only ? "READ-ONLY" : "WRITE"}</span>
+              <span class="policy-badge ${skill.attached ? "is-allow" : "is-await"}">${skill.attached ? "ATTACHED" : "DETACHED"}</span>
+            </div>
+          </div>
+          <p class="skill-desc">${escapeHtml(skill.description)}</p>
+          <p class="mono-mini">plugins: ${escapeHtml((skill.allowed_plugins || []).join(", ") || "none")}</p>
+          <details class="skill-instructions">
+            <summary>Playbook</summary>
+            <pre class="trace-json">${escapeHtml(skill.instructions || "")}</pre>
+          </details>
+          ${skill.attached ? "" : `<button type="button" class="cmd-btn skill-attach-btn" data-skill="${escapeHtml(skill.name)}">Attach</button>`}
+        </article>
+      `).join("")
+      : '<p class="console-empty">No skills discovered in skills/.</p>';
+
+    skillsListEl.querySelectorAll(".skill-attach-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const name = btn.getAttribute("data-skill") || "";
+        void postAction("/agent-console/skills/attach", { name });
+      });
+    });
+  }
+
   function renderAll() {
     if (!consoleState) return;
     renderRouter(consoleState.router, consoleState.identity);
@@ -386,6 +424,7 @@
     renderTraces();
     renderApprovals();
     renderPlugins();
+    renderSkills();
   }
 
   async function refreshState() {

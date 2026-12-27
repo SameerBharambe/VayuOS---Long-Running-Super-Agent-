@@ -27,6 +27,7 @@ from runtime.resilience import (
     StepTimeoutError,
     run_with_timeout,
 )
+from runtime.skills_loader import SkillDefinition
 from runtime.trace_store import (
     CitationRef,
     McpSpanContext,
@@ -150,6 +151,7 @@ class PluginRegistry:
         self.breaker_cooldown_seconds = breaker_cooldown_seconds
         self._clock = clock
         self._entries: dict[str, _PluginEntry] = {}
+        self._skills: dict[str, SkillDefinition] = {}
 
     def register(
         self, plugin: VayuPlugin, *, step_timeout_seconds: float | None = None
@@ -255,6 +257,24 @@ class PluginRegistry:
     def describe(self) -> list[PluginDescriptor]:
         """Return inspection descriptors for every registered plugin."""
         return [self._descriptor(entry.plugin) for entry in self._entries.values()]
+
+    def attach_skill(self, skill: SkillDefinition) -> SkillDefinition:
+        """Attach a Markdown skill whose allowed plugins are all registered."""
+        if skill.name in self._skills:
+            raise ValueError(f"Skill {skill.name!r} is already attached.")
+        unknown = [name for name in skill.allowed_plugins if name not in self._entries]
+        if unknown:
+            raise ValueError(f"Skill {skill.name!r} references unknown plugins: {unknown}")
+        self._skills[skill.name] = skill
+        return skill
+
+    def has_skill(self, name: str) -> bool:
+        """Return True when a skill with this name is attached."""
+        return name in self._skills
+
+    def skills(self) -> list[SkillDefinition]:
+        """Return attached skills in attachment order."""
+        return list(self._skills.values())
 
     def execute(
         self,

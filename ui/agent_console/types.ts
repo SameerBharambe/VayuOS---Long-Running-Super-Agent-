@@ -151,6 +151,7 @@ export interface AgentConsoleSnapshot {
   readonly ghost_mode: boolean;
   readonly ghost_otel_export: boolean;
   readonly checkpoints: readonly CheckpointView[];
+  readonly skills: readonly SkillView[];
   readonly otel: {
     readonly service_name: string;
     readonly conventions: readonly string[];
@@ -178,6 +179,16 @@ export interface CheckpointView {
   readonly created_at: string;
   readonly parent_checkpoint_id: string | null;
   readonly trace_id: string | null;
+}
+
+export interface SkillView {
+  readonly name: string;
+  readonly description: string;
+  readonly allowed_plugins: readonly string[];
+  readonly read_only: boolean;
+  readonly attached: boolean;
+  readonly path: string;
+  readonly instructions: string;
 }
 
 export interface VerificationReportView {
@@ -219,4 +230,5 @@ export const AGENT_CONSOLE_ENDPOINTS = {
   checkpoints: "/agent-console/checkpoints",
   checkpointReplay: "/agent-console/checkpoints/replay",
   ghostPurge: "/agent-console/ghost/purge",
+  skillAttach: "/agent-console/skills/attach",
 } as const;
