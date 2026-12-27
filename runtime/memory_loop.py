@@ -521,7 +521,7 @@ class MemoryLoop:
             status = "denied"
         elif maintain_status == "error" or maintain_status == "disabled":
             status = "error"
-        elif abstained:
+        elif maintain_status == "abstained" or abstained:
             status = "abstained"
         else:
             status = "ok"

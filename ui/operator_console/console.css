@@ -1119,6 +1119,71 @@ body.is-embedded .console-header {
   align-self: flex-start;
 }
 
+/* Phase 7: eval & security scorecard */
+.scorecard-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.scorecard-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--hairline);
+  border-radius: 5px;
+  background-color: var(--color-alabaster);
+}
+
+.scorecard-label {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  letter-spacing: 0.06em;
+  color: var(--color-slate);
+}
+
+.scorecard-rate {
+  font-family: var(--font-mono);
+  font-size: 1.45rem;
+  line-height: 1.1;
+  color: var(--color-obsidian);
+}
+
+.scorecard-section {
+  margin-top: 12px;
+}
+
+.scorecard-risk-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.scorecard-risk-events {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.scorecard-risk-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.policy-badge.risk-badge {
+  border-color: var(--color-amber);
+  color: var(--color-amber);
+  background-color: var(--surface-panel);
+}
+
 @media (max-width: 640px) {
   .mode-switch {
     width: 100%;

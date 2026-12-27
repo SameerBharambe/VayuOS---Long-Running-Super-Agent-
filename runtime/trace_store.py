@@ -59,14 +59,18 @@ class McpSpanContext(BaseModel):
     server_name: str | None = None
 
 
+SourceKind = Literal["user_stated", "document", "agent_inference"]
+
+
 class CitationRef(BaseModel):
-    """Provenance reference that preserves page and bounding-box coordinates."""
+    """Provenance reference that preserves page, bounding-box, and source-kind metadata."""
 
     source_id: str
     source_type: str = "entry"
     page: int | None = Field(default=None, ge=1)
     bbox: list[float] | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
+    source_kind: SourceKind | None = None
 
     @field_validator("bbox")
     @classmethod
@@ -98,6 +102,7 @@ class TraceStep(BaseModel):
     agent: AgentIdentity | None = None
     mcp: McpSpanContext | None = None
     execution_mode: ExecutionMode = "APPROVE"
+    risk_id: str | None = None
     prev_hash: str | None = None
     entry_hash: str | None = None
     signature: str | None = None

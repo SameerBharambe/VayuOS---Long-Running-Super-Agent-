@@ -6,7 +6,7 @@ import re
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from uuid import uuid4
 
 from pydantic import BaseModel, Field
@@ -52,6 +52,7 @@ class SupermemoryEntry(BaseModel):
     symbol_name: str | None = None
     language: str | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
+    source_kind: Literal["user_stated", "document", "agent_inference"] = "document"
     created_at: datetime = Field(default_factory=_utc_now)
 
 
@@ -109,6 +110,7 @@ class SupermemoryStore:
         kind: str = "note",
         extra_tags: Sequence[str] | None = None,
         metadata: dict[str, Any] | None = None,
+        source_kind: Literal["user_stated", "document", "agent_inference"] = "document",
     ) -> SupermemoryEntry:
         """Store a memory entry scoped strictly to container_tag."""
         tag = self._validate_tag(container_tag)
@@ -118,13 +120,16 @@ class SupermemoryStore:
                 cleaned = item.strip()
                 if cleaned and cleaned not in tags:
                     tags.append(cleaned)
+        entry_metadata = dict(metadata) if metadata else {}
+        entry_metadata.setdefault("source_kind", source_kind)
 
         entry = SupermemoryEntry(
             container_tag=tag,
             container_tags=tags,
             content=content,
             kind=kind,
-            metadata=dict(metadata) if metadata else {},
+            metadata=entry_metadata,
+            source_kind=source_kind,
         )
         self._entries.setdefault(tag, []).append(entry)
         return entry
@@ -138,11 +143,13 @@ class SupermemoryStore:
         symbol_name: str | None = None,
         language: str = "python",
         metadata: dict[str, Any] | None = None,
+        source_kind: Literal["user_stated", "document", "agent_inference"] = "document",
     ) -> SupermemoryEntry:
         """Index a source code chunk with kind='code-chunk' isolated to container_tag."""
         tag = self._validate_tag(container_tag)
         chunk_meta = dict(metadata) if metadata else {}
         chunk_meta.setdefault("index_type", "code-chunk")
+        chunk_meta.setdefault("source_kind", source_kind)
         entry = SupermemoryEntry(
             container_tag=tag,
             container_tags=[tag, "code-chunk"],
@@ -152,6 +159,7 @@ class SupermemoryStore:
             symbol_name=symbol_name,
             language=language,
             metadata=chunk_meta,
+            source_kind=source_kind,
         )
         self._entries.setdefault(tag, []).append(entry)
         return entry

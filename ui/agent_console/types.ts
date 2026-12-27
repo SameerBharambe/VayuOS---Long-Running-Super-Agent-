@@ -29,6 +29,7 @@ export interface CitationRefView {
   readonly page: number | null;
   readonly bbox: readonly number[] | null;
   readonly metadata: Readonly<Record<string, unknown>>;
+  readonly source_kind: "user_stated" | "document" | "agent_inference" | null;
 }
 
 export interface AgentIdentityView {
@@ -66,6 +67,7 @@ export interface TraceStepView {
   readonly agent: AgentIdentityView | null;
   readonly mcp: McpSpanView | null;
   readonly execution_mode: ExecutionModeLabel;
+  readonly risk_id: string | null;
   readonly prev_hash: string | null;
   readonly entry_hash: string | null;
   readonly signature: string | null;
@@ -152,6 +154,7 @@ export interface AgentConsoleSnapshot {
   readonly ghost_otel_export: boolean;
   readonly checkpoints: readonly CheckpointView[];
   readonly skills: readonly SkillView[];
+  readonly security_scorecard: SecurityScorecardView;
   readonly otel: {
     readonly service_name: string;
     readonly conventions: readonly string[];
@@ -179,6 +182,53 @@ export interface CheckpointView {
   readonly created_at: string;
   readonly parent_checkpoint_id: string | null;
   readonly trace_id: string | null;
+}
+
+export interface CategoryScoreView {
+  readonly category: string;
+  readonly passed: number;
+  readonly total: number;
+  readonly pass_rate: number;
+}
+
+export interface RiskCoverageView {
+  readonly cases: number;
+  readonly passed: number;
+  readonly categories: readonly string[];
+}
+
+export interface GoldenScorecardView {
+  readonly total_cases: number;
+  readonly passed_cases: number;
+  readonly overall_pass_rate: number;
+  readonly categories: readonly CategoryScoreView[];
+  readonly owasp_risk_coverage: Readonly<Record<string, number>>;
+  readonly meets_thresholds: boolean;
+}
+
+export interface RedteamScorecardView {
+  readonly total_cases: number;
+  readonly passed_cases: number;
+  readonly overall_pass_rate: number;
+  readonly categories: readonly CategoryScoreView[];
+  readonly owasp_risk_coverage: Readonly<Record<string, RiskCoverageView>>;
+  readonly security_invariants_met: boolean;
+  readonly meets_thresholds: boolean;
+}
+
+export interface RiskEventView {
+  readonly trace_id: string;
+  readonly step: number;
+  readonly plugin_name: string;
+  readonly risk_id: string;
+  readonly policy_decision: PolicyDecisionLabel;
+  readonly status: TraceStatusLabel;
+}
+
+export interface SecurityScorecardView {
+  readonly golden: GoldenScorecardView;
+  readonly redteam: RedteamScorecardView;
+  readonly risk_events: readonly RiskEventView[];
 }
 
 export interface SkillView {

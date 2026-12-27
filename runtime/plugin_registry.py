@@ -49,6 +49,7 @@ class PluginResult(BaseModel):
     output: dict[str, Any] = Field(default_factory=dict)
     citation_refs: list[CitationRef] = Field(default_factory=list)
     status: Literal["ok", "abstained"] = "ok"
+    risk_id: str | None = None
 
 
 class PluginContext(BaseModel):
@@ -324,6 +325,7 @@ class PluginRegistry:
             citation_refs: list[CitationRef] | None = None,
             error: str | None = None,
             read_only: bool = plugin.read_only,
+            risk_id: str | None = None,
         ) -> PluginExecution:
             duration_ms = round((time.perf_counter() - start) * 1000.0, 3)
             step = TraceStep(
@@ -346,6 +348,7 @@ class PluginRegistry:
                 agent=identity,
                 mcp=mcp_context,
                 execution_mode=mode,
+                risk_id=risk_id,
             )
             trace_store.append(step)
             return PluginExecution(
@@ -382,6 +385,7 @@ class PluginRegistry:
                         f"tokens {projected_tokens}/{identity.max_tokens_per_trace}, "
                         f"cost ${projected_cost:.6f}/${identity.max_cost_usd_per_trace:.6f}."
                     ),
+                    risk_id="ASI08",
                 )
 
         if not entry.breaker.allow():
@@ -411,6 +415,7 @@ class PluginRegistry:
                 decision="DENY",
                 error=verdict.reason,
                 read_only=verdict.read_only,
+                risk_id=verdict.risk_id,
             )
         if verdict.decision is PolicyDecision.AWAIT_APPROVAL:
             if self.approval_queue is not None:
@@ -428,6 +433,7 @@ class PluginRegistry:
                 decision="AWAIT_APPROVAL",
                 error=verdict.reason,
                 read_only=verdict.read_only,
+                risk_id=verdict.risk_id,
             )
 
         try:
@@ -487,6 +493,7 @@ class PluginRegistry:
             decision="ALLOW",
             output=output_dict,
             citation_refs=result.citation_refs,
+            risk_id=result.risk_id,
         )
 
 

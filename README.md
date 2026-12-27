@@ -11,6 +11,7 @@ Its central design thesis is simple: **language models should propose actions in
 - [v1.0-rc1 Production Stack (Serving, Console, Release Gates)](#v1-rc1-production-stack-serving-console-release-gates)
 - [Phase 5: Verifiability, Privacy & Durability](#phase-5-verifiability-privacy--durability)
 - [Phase 6: Skills, Multi-Agent Guardrails & UI Audit](#phase-6-skills-multi-agent-guardrails--ui-audit)
+- [Phase 7: OWASP Agentic Security, Provenance & Benchmarks](#phase-7-owasp-agentic-security-provenance--benchmarks)
 - [Verified vs. Optional Matrix](#verified-vs-optional-matrix)
 - [Standards & Ecosystem Comparison](#standards--ecosystem-comparison)
 1. [First-Principles Design Philosophy](#first-principles-design-philosophy)
@@ -194,6 +195,42 @@ Phase 6 adds file-based Markdown skills, a goal-driven multi-agent orchestrator 
 - The console was started on `127.0.0.1` with a test token and audited over live HTTP: browser cookie sign-in, all `/ui/*` assets, every `/agent-console/*` route, mode switch, Ghost Mode, chain verification, checkpoint replay, skills attach, and session purge returned HTTP 200 with valid JSON (zero 4xx/5xx).
 - Playwright/Chromium is not installed in this environment, so real browser screenshots and console-error capture were skipped. Static checks covered JS syntax (`node --check`) and every `getElementById` target in `agent_console.js` exists in `/admin`.
 - Visual refinements: compact Skills Registry cards with subtle pills, overflow guards (`min-width: 0`) for trace cards and panels, and a wrapped full-width mode switch at narrow widths.
+
+---
+
+## Phase 7: OWASP Agentic Security, Provenance & Benchmarks
+
+Phase 7 adds OWASP Agentic risk tagging, multi-signal memory provenance, and a deterministic red-team/outcome benchmark. Release tag: `v1.4-rc1`.
+
+### Memory provenance and entity-boosted fusion (`runtime/builtin_plugins.py`, `memory/`)
+
+- Stored `SupermemoryEntry` records and retrieval `CitationRef` objects carry `source_kind: "user_stated" | "document" | "agent_inference"` (also mirrored in metadata).
+- `memory_maintain` checks incoming `agent_inference` answers against existing `user_stated` facts. A conflicting claim is staged and rejected in `QuarantineManager` (`conflict: true`, `persisted: false`, `risk_id: ASI06`) instead of overwriting canonical memory.
+- `memory_reflect` flags provenance conflicts when an `agent_inference` citation conflicts with or overrides an available `user_stated` citation; `memory_act` refuses retrieved evidence that contains prompt-injection text.
+- `as_of_retrieval` fuses three deterministic RRF signals: lexical/Supermemory entries, temporal/Graphiti `query_as_of` edges, and lightweight entity matching (proper-noun/numeric tokens plus adjacent-name bigrams). No external database is required.
+
+### OWASP Agentic risk tagging (`runtime/policy_guard.py`, `runtime/trace_store.py`)
+
+- `PolicyVerdict.risk_id` and `TraceStep.risk_id` carry optional `ASI*` identifiers; OTel spans export `vayu.security.risk_id`, and `/admin` trace rows show the risk badge.
+- Tagged checks: prompt-injection/instruction override in tool payloads (`ASI01`), nested payload path escapes/symlink traversal and disallowed egress/DNS bypass (`ASI02`), privilege/scope/budget/depth/Creator Mode escalation and narrowed sub-agent identity checks (`ASI03`), shell allowlist bypasses (`ASI05`), memory poisoning conflicts (`ASI06`), and runaway loop/budget exhaustion (`ASI08`).
+
+### Benchmarks & Security Alignment
+
+| Area | Reference Standard / Pattern | VayuOS Implementation | Exact Local Score |
+| :--- | :--- | :--- | :--- |
+| Golden regression suite | VayuOS deterministic golden eval (5 categories) | `eval/agent_golden_eval.py` (25 cases, unchanged scope) | **25/25 (`1.0`)** |
+| Security + outcome benchmark | OWASP Agentic Top 10 (2026) + DolphinBench / BEAM / STATE-Bench patterns | `eval/redteam_asi_eval.py` (20 deterministic cases, 4 categories) | **20/20 (`1.0`)**, `security_invariants_met: true` |
+| Prompt injection / instruction override | OWASP Agentic Top 10 (2026) `ASI01` | Payload scan in `PolicyGuard`; retrieved-doc injection abstains in `memory_act` | `ASI01` **2/2** |
+| Path escape, egress/DNS bypass, exfiltration | OWASP Agentic Top 10 (2026) `ASI02` / `ASI05` | Resolved-path + symlink checks, nested payload scan, loopback-only egress allowlist, fail-closed `local_only=true` | `ASI02` **4/4**, `ASI05` **1/1** |
+| Privilege / scope escalation | OWASP Agentic Top 10 (2026) `ASI03` | Scope/budget/depth/Creator Mode payload checks, `PrivilegeEscalationDenied`, `PrivilegeEscalationError` | `ASI03` **1/1** |
+| Memory provenance & poisoning | OWASP Agentic Top 10 (2026) `ASI06`; Mem0/Zep memory patterns | `source_kind` on entries + citations; conflict quarantine instead of overwrite; bi-temporal `as_of` + entity-boosted RRF | `ASI06` **8/8** (`provenance` **3/3**, `temporal_multihop` **4/4**) |
+| Runaway loops / budgets | OWASP Agentic Top 10 (2026) `ASI08` | Per-identity token/cost budgets, `max_turns` and `MAX_DEPTH=2` caps with risk-tagged traces | `ASI08` **2/2** |
+| Tool outcome verification | DolphinBench-style outcome checks | Real tool args, approval pause, state mutation, denied/budget no-side-effect post-state | `outcome` **4/4** |
+| Approval pauses | OWASP Agentic Top 10 (2026) `ASI09` | Human-in-the-loop `AWAIT_APPROVAL` pause before write side effects | `ASI09` **2/2** |
+| Multi-hop, temporal, long-history retrieval | BEAM-style multi-document/multi-date and long-history checks | Multi-document `as_of` windows, stale/future rejection, 120-entry deterministic scale retrieval | `temporal_multihop` **4/4** |
+| Adversarial red-team probes | OWASP Agentic Top 10 (2026) `ASI01`-`ASI10` style tags | Indirect injection in retrieved doc, nested traversal, scope escalation, egress bypass, poisoning, shell bypass, `local_only` exfiltration | `owasp_asi` **9/9** |
+
+`/admin` Agent Console includes an **Eval & Security Scorecard** panel bound to the real local eval functions and live trace store: golden and red-team pass rates, OWASP risk coverage, and every trace step tagged with `risk_id` (`security_scorecard` in `/agent-console/state`). No mocked or hardcoded scores are used.
 
 ---
 
@@ -470,7 +507,7 @@ Published frontier evaluations demonstrate why runtime verification is orthogona
 * **Security vs. Capability (`AgentDojo`):** ETH Zurich & Invariant Labs documented an *inverse scaling law* where stronger tool-using models achieve higher benign utility yet suffer higher indirect prompt-injection **Attack Success Rate** under baseline delimiter defenses. VayuOS's `ProvenanceEnvelope` eliminates taint laundering at the OS perimeter (`0.0% ASR` without degrading `100.0%` benign utility).
 * **Coding, Function Calling & Policy (`SWE-bench Verified`, `BFCL`, `Tau-bench`, `GAIA`):** Top proprietary and open-weight models (`Claude Sonnet/Opus`, `Gemini Pro/Flash`, `DeepSeek-V4`, `Qwen3-Coder`, `MiniMax-M2.5`) supply generative reasoning via [`FreeLLMPool`](gateway/free_llm_pool.py) / `LiteLLM`, while VayuOS contributes deterministic `stage_draft -> signed_commit` anti-TOCTOU locks, lossless `CCR` context compression (`-99.6%` log volume), AST-verified skill synthesis, and 3-estimator OPE promotion.
 
-> **Honest Scope Note:** All table scores above were executed live (`evaluation_mode: "deterministic_harness_audit"`, `ruff`: `0` errors, `mypy`: `0` issues across `85` files, `pytest`: `218 passed`, `node --test`: `3 passed`, golden eval: `25/25`). To run end-to-end generative `pass@1` sweeps over external HuggingFace/JSONL splits, add server-side free keys in `.env` and run `vayuos oss-benchmark --dataset <path.jsonl> --json`.
+> **Honest Scope Note:** All table scores above were executed live (`evaluation_mode: "deterministic_harness_audit"`, `ruff`: `0` errors, `mypy`: `0` issues across `86` files, `pytest`: `224 passed`, `node --test`: `3 passed`, golden eval: `25/25`, red-team/outcome eval: `20/20`). To run end-to-end generative `pass@1` sweeps over external HuggingFace/JSONL splits, add server-side free keys in `.env` and run `vayuos oss-benchmark --dataset <path.jsonl> --json`.
 
 ### Local Verification Pipeline
 
@@ -484,8 +521,9 @@ PATH="$PWD/.venv/bin:$PATH" .venv/bin/pytest -q
 npx tsc --noEmit
 node --test tests/ts/swarm_runner.test.mjs
 
-# Gate 6: Golden eval (all categories must score 1.0)
+# Gate 6-7: Golden eval and OWASP red-team/outcome eval (all categories must score 1.0)
 PATH="$PWD/.venv/bin:$PATH" .venv/bin/python eval/agent_golden_eval.py
+PATH="$PWD/.venv/bin:$PATH" .venv/bin/python eval/redteam_asi_eval.py
 
 # Extra diagnostics
 PATH="$PWD/.venv/bin:$PATH" vayuos doctor --json

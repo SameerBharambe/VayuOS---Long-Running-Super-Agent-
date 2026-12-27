@@ -11,6 +11,13 @@
   const pluginCountEl = document.getElementById("plugin-registry-count");
   const skillsListEl = document.getElementById("skills-list");
   const skillsCountEl = document.getElementById("skills-count");
+  const scorecardStatusEl = document.getElementById("scorecard-status");
+  const scorecardGoldenRateEl = document.getElementById("scorecard-golden-rate");
+  const scorecardGoldenDetailEl = document.getElementById("scorecard-golden-detail");
+  const scorecardRedteamRateEl = document.getElementById("scorecard-redteam-rate");
+  const scorecardRedteamDetailEl = document.getElementById("scorecard-redteam-detail");
+  const scorecardOwaspListEl = document.getElementById("scorecard-owasp-list");
+  const scorecardRiskEventsEl = document.getElementById("scorecard-risk-events");
   const consoleSectionEl = document.getElementById("agent-console");
   const ghostToggleEl = document.getElementById("agent-ghost-toggle");
   const ghostIndicatorEl = document.getElementById("agent-ghost-indicator");
@@ -272,6 +279,7 @@
           <span class="trace-step-index">#${escapeHtml(step.step)}</span>
           <span class="trace-step-plugin">${escapeHtml(step.plugin_name)}</span>
           <span class="policy-badge ${policyClass(step.policy_decision)}">${escapeHtml(step.policy_decision)}</span>
+          ${step.risk_id ? `<span class="policy-badge risk-badge" title="OWASP Agentic risk tag">${escapeHtml(step.risk_id)}</span>` : ""}
           <span class="mono-mini">${Number(step.duration_ms || 0).toFixed(2)} ms</span>
           <span class="mono-mini">${escapeHtml(step.read_only ? "read-only" : "write")}</span>
           <span class="mono-mini">mode ${escapeHtml(step.execution_mode || "APPROVE")}</span>
@@ -416,6 +424,62 @@
     });
   }
 
+  function categorySummary(categories) {
+    return (categories || [])
+      .map((score) => `${score.category} ${score.passed}/${score.total}`)
+      .join(" · ");
+  }
+
+  function renderScorecard() {
+    if (!consoleState) return;
+    const card = consoleState.security_scorecard || {};
+    const golden = card.golden || null;
+    const redteam = card.redteam || null;
+    const rate = (value) => `${Math.round(Number(value || 0) * 100)}%`;
+    if (golden) {
+      if (scorecardGoldenRateEl) scorecardGoldenRateEl.textContent = rate(golden.overall_pass_rate);
+      if (scorecardGoldenDetailEl) {
+        scorecardGoldenDetailEl.textContent = `${golden.passed_cases}/${golden.total_cases} cases · ${categorySummary(golden.categories)}`;
+      }
+    }
+    if (redteam) {
+      if (scorecardRedteamRateEl) scorecardRedteamRateEl.textContent = rate(redteam.overall_pass_rate);
+      if (scorecardRedteamDetailEl) {
+        const invariant = redteam.security_invariants_met ? "invariants met" : "invariants violated";
+        scorecardRedteamDetailEl.textContent = `${redteam.passed_cases}/${redteam.total_cases} cases · ${categorySummary(redteam.categories)} · ${invariant}`;
+      }
+    }
+    if (scorecardStatusEl) {
+      if (golden && redteam) {
+        const passed = Boolean(golden.meets_thresholds && redteam.meets_thresholds);
+        scorecardStatusEl.textContent = passed ? "ALL GATES PASS" : "GATE REGRESSION";
+      } else {
+        scorecardStatusEl.textContent = "UNAVAILABLE";
+      }
+    }
+    if (scorecardOwaspListEl) {
+      const coverage = redteam ? redteam.owasp_risk_coverage || {} : {};
+      const keys = Object.keys(coverage).sort();
+      scorecardOwaspListEl.innerHTML = keys.length
+        ? keys.map((riskId) => {
+            const item = coverage[riskId];
+            return `<span class="policy-badge risk-badge">${escapeHtml(riskId)} ${escapeHtml(item.passed)}/${escapeHtml(item.cases)}</span>`;
+          }).join("")
+        : '<p class="console-empty">No risk-tagged eval coverage.</p>';
+    }
+    if (scorecardRiskEventsEl) {
+      const events = card.risk_events || [];
+      scorecardRiskEventsEl.innerHTML = events.length
+        ? events.map((event) => `
+          <div class="scorecard-risk-row">
+            <span class="policy-badge risk-badge">${escapeHtml(event.risk_id)}</span>
+            <span class="mono-mini">${escapeHtml(event.trace_id)} · step ${escapeHtml(event.step)} · ${escapeHtml(event.plugin_name)} · ${escapeHtml(event.policy_decision)}/${escapeHtml(event.status)}</span>
+          </div>
+        `).join("")
+        : '<p class="console-empty">No risk-tagged trace steps yet.</p>';
+    }
+  }
+
   function renderAll() {
     if (!consoleState) return;
     renderRouter(consoleState.router, consoleState.identity);
@@ -425,6 +489,7 @@
     renderApprovals();
     renderPlugins();
     renderSkills();
+    renderScorecard();
   }
 
   async function refreshState() {

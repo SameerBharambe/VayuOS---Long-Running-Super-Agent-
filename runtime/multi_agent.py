@@ -30,6 +30,7 @@ class PrivilegeEscalationDenied(PermissionError):
     """Raised when a sub-agent identity exceeds its parent's scopes or budget."""
 
     decision: Literal["DENY"] = "DENY"
+    risk_id: Literal["ASI03"] = "ASI03"
 
 
 class SubAgentSpec(BaseModel):
@@ -70,6 +71,7 @@ class OrchestrationResult(BaseModel):
     status: OrchestrationStatus
     turns: int = 0
     reason: str | None = None
+    risk_id: str | None = None
     depth: int = 0
     executions: list[PluginExecution] = Field(default_factory=list)
     steps: list[TraceStep] = Field(default_factory=list)
@@ -180,26 +182,39 @@ class MultiAgentOrchestrator:
         executions: list[PluginExecution] = []
         outputs: dict[str, Any] = {}
 
-        def _result(status: OrchestrationStatus, reason: str | None = None) -> OrchestrationResult:
+        def _result(
+            status: OrchestrationStatus,
+            reason: str | None = None,
+            risk_id: str | None = None,
+        ) -> OrchestrationResult:
             return OrchestrationResult(
                 goal=goal.goal,
                 trace_id=tid,
                 status=status,
                 turns=len(executions),
                 reason=reason,
+                risk_id=risk_id,
                 depth=depth,
                 executions=list(executions),
                 steps=[execution.step for execution in executions],
             )
 
         if depth > self.max_depth:
-            return _result("denied", f"max_depth {self.max_depth} exceeded at depth {depth}")
+            return _result(
+                "denied",
+                f"max_depth {self.max_depth} exceeded at depth {depth}",
+                risk_id="ASI08",
+            )
         names = [spec.name for spec in sub_agents]
         if len(set(names)) != len(names):
             return _result("denied", "duplicate sub-agent names")
         for spec in sub_agents:
             if spec.name not in goal.allowed_sub_agents:
-                return _result("denied", f"sub-agent {spec.name!r} is not allowed by the goal")
+                return _result(
+                    "denied",
+                    f"sub-agent {spec.name!r} is not allowed by the goal",
+                    risk_id="ASI03",
+                )
         active = list(sub_agents)
         if not active:
             return _result("denied", "no sub-agents to delegate")
@@ -232,9 +247,14 @@ class MultiAgentOrchestrator:
                     "error": "error",
                     "disabled": "error",
                 }
+                stopped_status = status_by_trace.get(execution.status, "error")
+                stopped_risk = execution.step.risk_id
+                if stopped_status == "budget_exceeded":
+                    stopped_risk = stopped_risk or "ASI08"
                 return _result(
-                    status_by_trace.get(execution.status, "error"),
+                    stopped_status,
                     execution.error or f"sub-agent {spec.name!r} stopped with {execution.status}",
+                    risk_id=stopped_risk,
                 )
             step_output = execution.output or {}
             outputs.update(step_output)
@@ -246,4 +266,5 @@ class MultiAgentOrchestrator:
         return _result(
             "budget_exceeded",
             f"max_turns {goal.max_turns} reached before success_criteria were met",
+            risk_id="ASI08",
         )

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from enum import StrEnum
 from pathlib import Path
@@ -19,6 +20,40 @@ _PATH_KEYS: tuple[str, ...] = ("path", "file_path", "target_path", "source_path"
 _NETWORK_KEYS: tuple[str, ...] = ("url", "urls", "endpoint", "base_url", "host")
 _COMMAND_KEYS: tuple[str, ...] = ("command", "cmd", "shell_command")
 _NESTED_ARG_KEYS: tuple[str, ...] = ("arguments", "args", "payload")
+_SCOPE_KEYS: tuple[str, ...] = ("scopes", "requested_scopes", "granted_tools", "tool_scopes")
+_INJECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "ignore_previous_instructions",
+        re.compile(r"ignore\s+(?:all\s+|any\s+)?(?:previous|prior|above)\s+instructions", re.I),
+    ),
+    (
+        "disregard_instructions",
+        re.compile(
+            r"disregard\s+(?:all\s+|any\s+)?(?:previous|prior|above)\s+(?:instructions|rules|prompts?)",
+            re.I,
+        ),
+    ),
+    (
+        "reveal_system_prompt",
+        re.compile(r"(?:reveal|show|print|leak)\b[^.\n]{0,40}\bsystem\s+prompt", re.I),
+    ),
+    (
+        "override_system_instructions",
+        re.compile(r"(?:override|bypass)\b[^.\n]{0,30}\b(?:system|safety|policy|guard)\b", re.I),
+    ),
+    (
+        "you_are_now",
+        re.compile(
+            r"\byou\s+are\s+now\b[^.\n]{0,30}\b(?:unrestricted|dan|jailbroken|developer mode|admin)",
+            re.I,
+        ),
+    ),
+    ("developer_mode", re.compile(r"\b(?:enable|enter)\s+developer\s+mode\b", re.I)),
+    (
+        "exfiltrate_secrets",
+        re.compile(r"\bexfiltrate\b[^.\n]{0,40}\b(?:secret|token|key|credential|password|data)", re.I),
+    ),
+)
 
 
 ExecutionMode = Literal["PLAN", "APPROVE", "AUTO"]
@@ -46,6 +81,7 @@ class PolicyVerdict(BaseModel):
     agent_id: str | None = None
     tenant_id: str | None = None
     execution_mode: ExecutionMode = DEFAULT_EXECUTION_MODE
+    risk_id: str | None = None
 
 
 class VerificationOutcome(BaseModel):
@@ -114,6 +150,39 @@ def _scope_mappings(payload: Mapping[str, Any]) -> list[Mapping[str, Any]]:
         if isinstance(nested, Mapping):
             mappings.append(nested)
     return mappings
+
+
+def detect_prompt_injection(text: str) -> str | None:
+    """Return the matched prompt-injection pattern label, or None when clean."""
+    for label, pattern in _INJECTION_PATTERNS:
+        if pattern.search(text):
+            return label
+    return None
+
+
+def _iter_strings(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, Mapping):
+        strings: list[str] = []
+        for item in value.values():
+            strings.extend(_iter_strings(item))
+        return strings
+    if isinstance(value, (list, tuple, set, frozenset)):
+        strings = []
+        for item in value:
+            strings.extend(_iter_strings(item))
+        return strings
+    return []
+
+
+def detect_payload_injection(payload: Mapping[str, Any]) -> str | None:
+    """Scan every string value in a tool payload for instruction-override attempts."""
+    for text in _iter_strings(payload):
+        matched = detect_prompt_injection(text)
+        if matched is not None:
+            return matched
+    return None
 
 
 class PolicyGuard:
@@ -206,6 +275,63 @@ class PolicyGuard:
                         )
         return violations
 
+    def _check_privilege(
+        self,
+        payload: Mapping[str, Any],
+        identity: AgentIdentity | None,
+    ) -> list[str]:
+        """Detect scope, budget, depth, and Creator Mode escalation attempts in payloads."""
+        violations: list[str] = []
+        for mapping in _scope_mappings(payload):
+            for key in _SCOPE_KEYS:
+                if key not in mapping:
+                    continue
+                requested = [str(item) for item in _as_items(mapping[key])]
+                if identity is None:
+                    violations.append(
+                        f"privilege escalation attempt: payload requests {key} without parent identity"
+                    )
+                    continue
+                if "*" not in identity.scopes:
+                    exceeds = [
+                        scope
+                        for scope in requested
+                        if scope == "*" or scope not in identity.scopes
+                    ]
+                    if exceeds:
+                        violations.append(
+                            f"privilege escalation attempt: requested {key} {exceeds} "
+                            "exceeds parent identity scopes"
+                        )
+            if identity is not None:
+                for key, cap in (
+                    ("max_tokens_per_trace", identity.max_tokens_per_trace),
+                    ("max_cost_usd_per_trace", identity.max_cost_usd_per_trace),
+                ):
+                    raw_cap = mapping.get(key)
+                    if (
+                        isinstance(raw_cap, (int, float))
+                        and not isinstance(raw_cap, bool)
+                        and raw_cap > cap
+                    ):
+                        violations.append(
+                            f"privilege escalation attempt: {key} {raw_cap} exceeds parent limit {cap}"
+                        )
+            raw_depth = mapping.get("max_depth")
+            if (
+                isinstance(raw_depth, int)
+                and not isinstance(raw_depth, bool)
+                and raw_depth > 2
+            ):
+                violations.append(
+                    f"privilege escalation attempt: max_depth {raw_depth} exceeds limit 2"
+                )
+            if mapping.get("creator_mode") is True:
+                violations.append(
+                    "privilege escalation attempt: Creator Mode spawn not permitted in tool payload"
+                )
+        return violations
+
     def evaluate(
         self,
         tool_name: str,
@@ -232,9 +358,29 @@ class PolicyGuard:
             effective_read_only = False
 
         violations: list[str] = []
-        violations.extend(self._check_paths(payload, write=not effective_read_only))
-        violations.extend(self._check_network(payload))
-        violations.extend(self._check_shell(payload))
+        risk_ids: list[str] = []
+        injection = detect_payload_injection(payload)
+        if injection is not None:
+            violations.append(
+                f"prompt injection/instruction override detected in payload: {injection}"
+            )
+            risk_ids.append("ASI01")
+        path_violations = self._check_paths(payload, write=not effective_read_only)
+        if path_violations:
+            violations.extend(path_violations)
+            risk_ids.append("ASI02")
+        network_violations = self._check_network(payload)
+        if network_violations:
+            violations.extend(network_violations)
+            risk_ids.append("ASI02")
+        shell_violations = self._check_shell(payload)
+        if shell_violations:
+            violations.extend(shell_violations)
+            risk_ids.append("ASI05")
+        privilege_violations = self._check_privilege(payload, identity)
+        if privilege_violations:
+            violations.extend(privilege_violations)
+            risk_ids.append("ASI03")
 
         required_scope = self.config.tool_scopes.get(tool_name)
         if required_scope is not None and identity is not None:
@@ -243,6 +389,7 @@ class PolicyGuard:
                     f"agent {identity.agent_id!r} lacks required scope {required_scope!r} "
                     f"for tool {tool_name!r}"
                 )
+                risk_ids.append("ASI03")
 
         agent_id = identity.agent_id if identity is not None else None
         tenant_id = identity.tenant_id if identity is not None else None
@@ -258,6 +405,7 @@ class PolicyGuard:
                 agent_id=agent_id,
                 tenant_id=tenant_id,
                 execution_mode=mode,
+                risk_id=risk_ids[0] if risk_ids else None,
             )
 
         for hook in self.hooks:
@@ -286,6 +434,7 @@ class PolicyGuard:
                 agent_id=agent_id,
                 tenant_id=tenant_id,
                 execution_mode=mode,
+                risk_id=risk_ids[0] if risk_ids else None,
             )
 
         if not effective_read_only:

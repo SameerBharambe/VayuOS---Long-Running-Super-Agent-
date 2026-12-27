@@ -77,6 +77,7 @@ ignore = ["E501"]
 
 [tool.ruff.lint.per-file-ignores]
 "eval/agent_golden_eval.py" = ["E402"]
+"eval/redteam_asi_eval.py" = ["E402"]
 
 [tool.mypy]
 strict = false

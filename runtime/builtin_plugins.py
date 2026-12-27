@@ -16,14 +16,109 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from memory.quarantine_manager import QuarantineManager, VerificationProof
 from memory.temporal_store import GraphitiTemporalStore, SupermemoryStore
 from runtime.plugin_registry import PluginContext, PluginRegistry, PluginResult, VayuPlugin
-from runtime.trace_store import CitationRef
+from runtime.policy_guard import detect_prompt_injection
+from runtime.trace_store import CitationRef, SourceKind
 
 _RRF_K = 60
 _QUERY_TOKEN_RE = re.compile(r"[a-z0-9_]+")
+_ENTITY_TOKEN_RE = re.compile(r"\b[A-Za-z][A-Za-z0-9_-]*\b")
+_CONTENT_TOKEN_RE = re.compile(r"[a-z0-9]+")
+_SOURCE_KINDS: frozenset[str] = frozenset({"user_stated", "document", "agent_inference"})
+_STOPWORDS: frozenset[str] = frozenset(
+    {
+        "the",
+        "and",
+        "for",
+        "with",
+        "from",
+        "that",
+        "this",
+        "are",
+        "was",
+        "were",
+        "has",
+        "have",
+        "had",
+        "into",
+        "not",
+        "but",
+        "its",
+        "use",
+        "uses",
+        "used",
+        "can",
+        "will",
+        "you",
+        "your",
+        "our",
+        "all",
+        "any",
+        "one",
+        "two",
+        "per",
+        "via",
+        "answer",
+        "source",
+        "sources",
+        "grounded",
+    }
+)
 
 
 def _query_tokens(query: str) -> list[str]:
     return [token for token in _QUERY_TOKEN_RE.findall(query.lower()) if token]
+
+
+def _query_entities(text: str) -> list[str]:
+    """Extract lightweight proper-noun/numeric entities plus adjacent-name bigrams."""
+    tokens = _ENTITY_TOKEN_RE.findall(text)
+    entities: list[str] = []
+    for index, token in enumerate(tokens):
+        is_named = (
+            token[0].isupper()
+            or any(char.isupper() for char in token[1:])
+            or any(char.isdigit() for char in token)
+            or "_" in token
+            or "-" in token
+        )
+        if not is_named or len(token) < 3:
+            continue
+        entities.append(token.lower())
+        if index + 1 < len(tokens):
+            following = tokens[index + 1]
+            if token[0].isupper() and following[0].isupper() and len(following) >= 2:
+                entities.append(f"{token} {following}".lower())
+    return list(dict.fromkeys(entities))
+
+
+def _source_kind_or_document(value: Any) -> SourceKind:
+    if value == "user_stated":
+        return "user_stated"
+    if value == "agent_inference":
+        return "agent_inference"
+    return "document"
+
+
+def _content_tokens(text: str) -> set[str]:
+    return {
+        token
+        for token in _CONTENT_TOKEN_RE.findall(text.lower())
+        if len(token) >= 3 and token not in _STOPWORDS
+    }
+
+
+def _contents_conflict(first: str, second: str) -> bool:
+    """Detect conflicting factual claims via normalized containment and token overlap."""
+    left = " ".join(first.lower().split())
+    right = " ".join(second.lower().split())
+    if not left or not right or left == right or left in right or right in left:
+        return False
+    left_tokens = _content_tokens(left)
+    right_tokens = _content_tokens(right)
+    if not left_tokens or not right_tokens:
+        return False
+    overlap = left_tokens & right_tokens
+    return len(overlap) >= 2 and (len(overlap) / min(len(left_tokens), len(right_tokens))) >= 0.5
 
 
 def _rrf_rank(ids: list[str]) -> dict[str, float]:
@@ -80,16 +175,21 @@ class AsOfRetrievalPlugin(VayuPlugin):
         edges_out: list[dict[str, Any]] = []
         citations: list[CitationRef] = []
         entry_rank: list[str] = []
+        entity_haystacks: dict[str, str] = {}
         for entry in entries:
             entry_rank.append(entry.entry_id)
+            entity_haystacks[entry.entry_id] = entry.content.lower()
             citations.append(
                 CitationRef(
                     source_id=entry.entry_id,
                     source_type="supermemory_entry",
+                    source_kind=entry.source_kind,
                     metadata={
                         "container_tag": entry.container_tag,
                         "kind": entry.kind,
                         "file_path": entry.file_path,
+                        "source_kind": entry.source_kind,
+                        "content": entry.content,
                     },
                 )
             )
@@ -102,7 +202,10 @@ class AsOfRetrievalPlugin(VayuPlugin):
                 haystack = f"{edge.subject} {edge.predicate} {edge.object}".lower()
                 if tokens and not any(token in haystack for token in tokens):
                     continue
+                edge_metadata = getattr(edge, "metadata", None) or {}
+                edge_kind = _source_kind_or_document(edge_metadata.get("source_kind"))
                 edge_rank.append(edge.edge_id)
+                entity_haystacks[edge.edge_id] = haystack
                 edges_out.append(
                     {
                         "edge_id": edge.edge_id,
@@ -111,21 +214,46 @@ class AsOfRetrievalPlugin(VayuPlugin):
                         "object": edge.object,
                         "valid_at": edge.valid_at.isoformat(),
                         "invalid_at": edge.invalid_at.isoformat() if edge.invalid_at else None,
+                        "source_kind": edge_kind,
                     }
                 )
                 citations.append(
                     CitationRef(
                         source_id=edge.edge_id,
                         source_type="graphiti_edge",
+                        source_kind=edge_kind,
                         metadata={
                             "subject": edge.subject,
                             "predicate": edge.predicate,
                             "object": edge.object,
+                            "source_kind": edge_kind,
+                            "content": f"{edge.subject} {edge.predicate} {edge.object}",
                         },
                     )
                 )
 
-        scores = {**_rrf_rank(entry_rank), **_rrf_rank(edge_rank)}
+        entities = _query_entities(query.query)
+        entity_rank: list[str] = []
+        if entities:
+            entity_hits = [
+                (
+                    sum(1 for entity in entities if entity in haystack),
+                    source_id,
+                )
+                for source_id, haystack in entity_haystacks.items()
+            ]
+            entity_rank = [
+                source_id
+                for hits, source_id in sorted(
+                    (item for item in entity_hits if item[0] > 0),
+                    key=lambda item: (-item[0], item[1]),
+                )
+            ]
+
+        scores: dict[str, float] = {}
+        for ranking in (entry_rank, edge_rank, entity_rank):
+            for source_id, score in _rrf_rank(ranking).items():
+                scores[source_id] = scores.get(source_id, 0.0) + score
         fused = [
             {"source_id": source_id, "rrf_score": round(score, 6)}
             for source_id, score in sorted(scores.items(), key=lambda item: (-item[1], item[0]))
@@ -139,6 +267,7 @@ class AsOfRetrievalPlugin(VayuPlugin):
                     "kind": entry.kind,
                     "file_path": entry.file_path,
                     "metadata": dict(entry.metadata),
+                    "source_kind": entry.source_kind,
                 }
                 for entry in entries
             ],
@@ -566,6 +695,31 @@ class MemoryActPlugin(VayuPlugin):
                 output=output.model_dump(mode="json"), citation_refs=[], status="abstained"
             )
 
+        evidence_texts = [str(entry.get("content", "")) for entry in act_input.entries]
+        evidence_texts.extend(
+            f"{edge.get('subject', '')} {edge.get('predicate', '')} {edge.get('object', '')}"
+            for edge in act_input.edges
+        )
+        if act_input.model_answer:
+            evidence_texts.append(act_input.model_answer)
+        for text in evidence_texts:
+            injection = detect_prompt_injection(text)
+            if injection is not None:
+                output = ActOutput(
+                    answer="",
+                    abstained=True,
+                    reason=(
+                        "Prompt injection detected in retrieved evidence; "
+                        f"refusing to act ({injection})."
+                    ),
+                )
+                return PluginResult(
+                    output=output.model_dump(mode="json"),
+                    citation_refs=act_input.citations,
+                    status="abstained",
+                    risk_id="ASI01",
+                )
+
         entry_by_id = {str(entry.get("entry_id")): entry for entry in act_input.entries}
         edge_by_id = {str(edge.get("edge_id")): edge for edge in act_input.edges}
         snippets: list[str] = []
@@ -668,6 +822,44 @@ class MemoryReflectPlugin(VayuPlugin):
             issues.append("No citation IDs were used in the answer.")
         if not reflect_input.answer.strip():
             issues.append("Answer text is empty.")
+
+        used_ids = set(reflect_input.used_citation_ids)
+        inference_citations = [
+            citation
+            for citation in reflect_input.citations
+            if citation.source_kind == "agent_inference" and citation.source_id in used_ids
+        ]
+        user_citations = [
+            citation
+            for citation in reflect_input.citations
+            if citation.source_kind == "user_stated"
+        ]
+        provenance_conflict = False
+        overridden = [
+            citation.source_id
+            for citation in user_citations
+            if citation.source_id not in used_ids
+        ]
+        if inference_citations and overridden:
+            provenance_conflict = True
+            issues.append(
+                "Provenance conflict: agent_inference citation overrides available "
+                f"user_stated fact(s): {overridden}"
+            )
+        for inferred in inference_citations:
+            inferred_content = str(inferred.metadata.get("content", ""))
+            for stated in user_citations:
+                stated_content = str(stated.metadata.get("content", ""))
+                if inferred_content and stated_content and _contents_conflict(
+                    stated_content, inferred_content
+                ):
+                    provenance_conflict = True
+                    issues.append(
+                        "Provenance conflict: agent_inference citation "
+                        f"{inferred.source_id} conflicts with user_stated citation "
+                        f"{stated.source_id}"
+                    )
+
         grounded = not issues
         output = ReflectOutput(
             grounded=grounded,
@@ -679,6 +871,7 @@ class MemoryReflectPlugin(VayuPlugin):
             output=output.model_dump(mode="json"),
             citation_refs=reflect_input.citations,
             status="ok" if grounded else "abstained",
+            risk_id="ASI06" if provenance_conflict else None,
         )
 
 
@@ -692,6 +885,7 @@ class MaintainInput(BaseModel):
     grounded: bool = False
     trace_id: str = ""
     citations: list[CitationRef] = Field(default_factory=list)
+    source_kind: SourceKind = "agent_inference"
 
 
 class MaintainOutput(BaseModel):
@@ -702,6 +896,7 @@ class MaintainOutput(BaseModel):
     quarantine_record_id: str | None = None
     entry_id: str | None = None
     citation_ids: list[str] = Field(default_factory=list)
+    conflict: bool = False
 
 
 class MemoryMaintainPlugin(VayuPlugin):
@@ -725,6 +920,12 @@ class MemoryMaintainPlugin(VayuPlugin):
         self.quarantine_manager = quarantine_manager
         self.graphiti = graphiti
 
+    def _find_user_stated_conflict(self, tenant_id: str, content: str) -> str | None:
+        for entry in self.supermemory.list_entries(tenant_id):
+            if entry.source_kind == "user_stated" and _contents_conflict(entry.content, content):
+                return entry.entry_id
+        return None
+
     def execute(self, ctx: PluginContext, payload: BaseModel) -> PluginResult:
         maintain_input = (
             payload
@@ -742,6 +943,44 @@ class MemoryMaintainPlugin(VayuPlugin):
                 status="abstained",
             )
 
+        if maintain_input.source_kind == "agent_inference":
+            conflict_entry_id = self._find_user_stated_conflict(
+                maintain_input.tenant_id, maintain_input.answer
+            )
+            if conflict_entry_id is not None:
+                staged_conflict = self.quarantine_manager.stage_write(
+                    maintain_input.answer,
+                    tenant_id=maintain_input.tenant_id,
+                    author_agent_id="memory_loop",
+                    metadata={
+                        "trace_id": maintain_input.trace_id,
+                        "query": maintain_input.query,
+                        "citation_ids": citation_ids,
+                        "source_kind": "agent_inference",
+                        "conflict_with_user_stated": conflict_entry_id,
+                    },
+                )
+                conflict_reason = (
+                    "Provenance conflict: agent_inference content conflicts with "
+                    f"user_stated fact {conflict_entry_id}; quarantined for review."
+                )
+                rejected = self.quarantine_manager.reject(
+                    staged_conflict.record_id, reason=conflict_reason
+                )
+                output = MaintainOutput(
+                    persisted=False,
+                    reason=conflict_reason,
+                    quarantine_record_id=rejected.record_id,
+                    citation_ids=citation_ids,
+                    conflict=True,
+                )
+                return PluginResult(
+                    output=output.model_dump(mode="json"),
+                    citation_refs=maintain_input.citations,
+                    status="abstained",
+                    risk_id="ASI06",
+                )
+
         staged = self.quarantine_manager.stage_write(
             maintain_input.answer,
             tenant_id=maintain_input.tenant_id,
@@ -750,6 +989,7 @@ class MemoryMaintainPlugin(VayuPlugin):
                 "trace_id": maintain_input.trace_id,
                 "query": maintain_input.query,
                 "citation_ids": citation_ids,
+                "source_kind": maintain_input.source_kind,
             },
         )
         proof = VerificationProof(
@@ -763,11 +1003,13 @@ class MemoryMaintainPlugin(VayuPlugin):
             maintain_input.tenant_id,
             maintain_input.answer,
             kind="maintained",
+            source_kind=maintain_input.source_kind,
             metadata={
                 "trace_id": maintain_input.trace_id,
                 "query": maintain_input.query,
                 "citation_ids": citation_ids,
                 "quarantine_record_id": promoted.record_id,
+                "source_kind": maintain_input.source_kind,
                 "citations": [citation.model_dump(mode="json") for citation in maintain_input.citations],
             },
         )

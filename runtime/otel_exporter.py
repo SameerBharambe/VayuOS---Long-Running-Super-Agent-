@@ -201,6 +201,8 @@ def span_from_trace_step(step: TraceStep, *, service_name: str = "vayuos") -> Ot
             raw_attributes["mcp.protocol.version"] = step.mcp.protocol_version
         if step.mcp.server_name:
             raw_attributes["mcp.server.name"] = step.mcp.server_name
+    if step.risk_id:
+        raw_attributes["vayu.security.risk_id"] = step.risk_id
     if step.error:
         raw_attributes["vayu.error"] = step.error[:300]
 

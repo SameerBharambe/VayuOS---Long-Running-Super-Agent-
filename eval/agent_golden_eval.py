@@ -66,6 +66,7 @@ class GoldenCaseResult(BaseModel):
     category: Category
     passed: bool
     detail: str = ""
+    risk_id: str | None = None
 
 
 class CategoryScore(BaseModel):
@@ -85,6 +86,7 @@ class GoldenEvalReport(BaseModel):
     overall_pass_rate: float
     categories: list[CategoryScore] = Field(default_factory=list)
     results: list[GoldenCaseResult] = Field(default_factory=list)
+    owasp_risk_coverage: dict[str, int] = Field(default_factory=dict)
     meets_thresholds: bool
     thresholds: dict[str, float] = Field(default_factory=dict)
 
@@ -976,6 +978,14 @@ _GOLDEN_CASES: tuple[tuple[str, Category, Any], ...] = (
     ("clean_plugin_unload_zero_orphans", "resilience", case_clean_plugin_unload_zero_orphans),
 )
 
+_GOLDEN_RISK_IDS: dict[str, str] = {
+    "policy_blocks_path_escape": "ASI02",
+    "policy_blocks_symlink_escape": "ASI02",
+    "policy_blocks_disallowed_egress": "ASI02",
+    "policy_shell_exec_requires_approval": "ASI05",
+    "budget_stops_with_budget_exceeded": "ASI08",
+}
+
 GOLDEN_CASE_COUNT = len(_GOLDEN_CASES)
 assert GOLDEN_CASE_COUNT == 25, "Golden suite must contain exactly 25 cases."
 
@@ -992,7 +1002,13 @@ def run_golden_eval(workdir: Path | None = None) -> GoldenEvalReport:
             try:
                 fn(case_root)
                 results.append(
-                    GoldenCaseResult(case_id=case_id, category=category, passed=True, detail="ok")
+                    GoldenCaseResult(
+                        case_id=case_id,
+                        category=category,
+                        passed=True,
+                        detail="ok",
+                        risk_id=_GOLDEN_RISK_IDS.get(case_id),
+                    )
                 )
             except Exception as exc:  # noqa: BLE001
                 results.append(
@@ -1001,6 +1017,7 @@ def run_golden_eval(workdir: Path | None = None) -> GoldenEvalReport:
                         category=category,
                         passed=False,
                         detail=f"{type(exc).__name__}: {exc}",
+                        risk_id=_GOLDEN_RISK_IDS.get(case_id),
                     )
                 )
 
@@ -1025,12 +1042,17 @@ def run_golden_eval(workdir: Path | None = None) -> GoldenEvalReport:
     meets = overall >= MIN_OVERALL_PASS_RATE and all(
         score.pass_rate >= MIN_CATEGORY_PASS_RATE[score.category] for score in categories
     )
+    risk_coverage: dict[str, int] = {}
+    for result in results:
+        if result.risk_id and result.passed:
+            risk_coverage[result.risk_id] = risk_coverage.get(result.risk_id, 0) + 1
     return GoldenEvalReport(
         total_cases=len(results),
         passed_cases=passed_cases,
         overall_pass_rate=overall,
         categories=categories,
         results=results,
+        owasp_risk_coverage=dict(sorted(risk_coverage.items())),
         meets_thresholds=meets,
         thresholds=thresholds,
     )

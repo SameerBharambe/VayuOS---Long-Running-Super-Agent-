@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import os
 from datetime import UTC, datetime
 from pathlib import Path
@@ -60,6 +61,7 @@ class TraceStepView(BaseModel):
     agent: dict[str, Any] | None = None
     mcp: dict[str, Any] | None = None
     execution_mode: str = "APPROVE"
+    risk_id: str | None = None
     prev_hash: str | None = None
     entry_hash: str | None = None
     signature: str | None = None
@@ -79,6 +81,40 @@ class TraceSummary(BaseModel):
     total_cost_usd: float
     policies: list[str]
     steps: list[TraceStepView]
+
+
+_EVAL_SCORECARD_CACHE: dict[str, Any] | None = None
+
+
+def _cached_eval_scorecards() -> dict[str, Any]:
+    """Run the real local golden and red-team evals once per process and cache them."""
+    global _EVAL_SCORECARD_CACHE
+    if _EVAL_SCORECARD_CACHE is None:
+        from eval.agent_golden_eval import run_golden_eval
+        from eval.redteam_asi_eval import run_redteam_eval
+
+        golden = run_golden_eval().model_dump(mode="json")
+        redteam = run_redteam_eval().model_dump(mode="json")
+        _EVAL_SCORECARD_CACHE = {
+            "golden": {
+                "total_cases": golden["total_cases"],
+                "passed_cases": golden["passed_cases"],
+                "overall_pass_rate": golden["overall_pass_rate"],
+                "categories": golden["categories"],
+                "owasp_risk_coverage": golden["owasp_risk_coverage"],
+                "meets_thresholds": golden["meets_thresholds"],
+            },
+            "redteam": {
+                "total_cases": redteam["total_cases"],
+                "passed_cases": redteam["passed_cases"],
+                "overall_pass_rate": redteam["overall_pass_rate"],
+                "categories": redteam["categories"],
+                "owasp_risk_coverage": redteam["owasp_risk_coverage"],
+                "security_invariants_met": redteam["security_invariants_met"],
+                "meets_thresholds": redteam["meets_thresholds"],
+            },
+        }
+    return _EVAL_SCORECARD_CACHE
 
 
 class AgentConsoleState:
@@ -424,6 +460,26 @@ class AgentConsoleState:
             },
         }
 
+    def security_scorecard(self) -> dict[str, Any]:
+        """Return real local golden/red-team eval scores plus tagged risk trace events."""
+        cards = copy.deepcopy(_cached_eval_scorecards())
+        risk_events: list[dict[str, Any]] = []
+        for trace_id in self.trace_store.trace_ids():
+            for step in self.trace_store.steps(trace_id):
+                if step.risk_id is None:
+                    continue
+                risk_events.append(
+                    {
+                        "trace_id": trace_id,
+                        "step": step.step,
+                        "plugin_name": step.plugin_name,
+                        "risk_id": step.risk_id,
+                        "policy_decision": step.policy_decision,
+                        "status": step.status,
+                    }
+                )
+        return {**cards, "risk_events": risk_events}
+
     def snapshot(self) -> dict[str, Any]:
         return {
             "identity": self.identity.model_dump(mode="json"),
@@ -437,6 +493,7 @@ class AgentConsoleState:
             "ghost_otel_export": self.ghost_otel_export,
             "checkpoints": self.checkpoint_list(),
             "skills": self.skill_views(),
+            "security_scorecard": self.security_scorecard(),
             "otel": {
                 "service_name": self.otel_exporter.service_name,
                 "conventions": ["gen_ai.*", "mcp.*", "vayu.*"],
@@ -466,6 +523,7 @@ def _step_view(step: TraceStep) -> TraceStepView:
         agent=step.agent.model_dump(mode="json") if step.agent is not None else None,
         mcp=step.mcp.model_dump(mode="json") if step.mcp is not None else None,
         execution_mode=step.execution_mode,
+        risk_id=step.risk_id,
         prev_hash=step.prev_hash,
         entry_hash=step.entry_hash,
         signature=step.signature,

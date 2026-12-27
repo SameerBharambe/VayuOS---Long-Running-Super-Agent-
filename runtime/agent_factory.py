@@ -17,6 +17,8 @@ MAX_DEPTH: Final[int] = 2
 class PrivilegeEscalationError(PermissionError):
     """Raised when a spawn request exceeds creator OAuth scopes or Hawcx assurance."""
 
+    risk_id: Final[str] = "ASI03"
+
     def __init__(
         self,
         message: str,

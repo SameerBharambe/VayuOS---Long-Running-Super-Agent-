@@ -224,6 +224,38 @@
         </div>
         <div id="skills-list" class="skills-list" aria-live="polite"></div>
       </section>
+
+      <section class="panel scorecard-panel" aria-labelledby="scorecard-heading">
+        <div class="panel-head">
+          <div>
+            <p class="eyebrow">OWASP AGENTIC SECURITY &amp; BENCHMARKS</p>
+            <h3 id="scorecard-heading" class="panel-subtitle">Eval &amp; Security Scorecard</h3>
+          </div>
+          <span class="mono-pill" id="scorecard-status">loading</span>
+        </div>
+        <div class="scorecard-grid">
+          <div class="scorecard-metric">
+            <p class="scorecard-label">GOLDEN EVAL</p>
+            <strong class="scorecard-rate" id="scorecard-golden-rate">--</strong>
+            <span class="mono-mini" id="scorecard-golden-detail">No eval output yet</span>
+          </div>
+          <div class="scorecard-metric">
+            <p class="scorecard-label">RED-TEAM + OUTCOME</p>
+            <strong class="scorecard-rate" id="scorecard-redteam-rate">--</strong>
+            <span class="mono-mini" id="scorecard-redteam-detail">No eval output yet</span>
+          </div>
+        </div>
+        <div class="scorecard-section">
+          <p class="trace-detail-label">OWASP AGENTIC RISK COVERAGE</p>
+          <div id="scorecard-owasp-list" class="scorecard-risk-list" aria-live="polite"></div>
+        </div>
+        <div class="scorecard-section">
+          <p class="trace-detail-label">TAGGED vayu.security.risk_id TRACE EVENTS</p>
+          <div id="scorecard-risk-events" class="scorecard-risk-events" aria-live="polite">
+            <p class="console-empty">No risk-tagged trace steps yet.</p>
+          </div>
+        </div>
+      </section>
     </section>
   </main>
 
