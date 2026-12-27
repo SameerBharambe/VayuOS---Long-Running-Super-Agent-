@@ -1514,6 +1514,7 @@ def create_ui_router(
             trace_store=console_state.trace_store,
             identity=console_state.identity,
             local_only_default=lambda: console_state.local_only,
+            otel_exporter=console_state.otel_exporter,
         )
     )
     return router

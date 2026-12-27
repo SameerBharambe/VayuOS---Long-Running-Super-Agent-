@@ -11,6 +11,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 ARG APP_UID=10001
 ARG APP_GID=10001
+ARG INSTALL_OTEL=0
 
 WORKDIR /app
 
@@ -20,6 +21,7 @@ RUN groupadd --system --gid ${APP_GID} vayuos \
     && chown -R vayuos:vayuos /data
 
 COPY --chown=vayuos:vayuos pyproject.toml README.md figma.config.json .mcp.json ./
+COPY --chown=vayuos:vayuos LICENSE THIRD_PARTY_NOTICES.md ./
 COPY --chown=vayuos:vayuos domain_pack ./domain_pack
 COPY --chown=vayuos:vayuos config ./config
 COPY --chown=vayuos:vayuos ingest ./ingest
@@ -38,7 +40,9 @@ COPY --chown=vayuos:vayuos vendor ./vendor
 COPY --chown=vayuos:vayuos .agents ./.agents
 
 # Install only from project metadata; no secrets are baked into the image.
-RUN python -m pip install --upgrade pip && python -m pip install . \
+# Set INSTALL_OTEL=1 to include the optional OpenTelemetry SDK for Phoenix export.
+RUN python -m pip install --upgrade pip \
+    && if [ "$INSTALL_OTEL" = "1" ]; then python -m pip install ".[otel]"; else python -m pip install .; fi \
     && chown -R vayuos:vayuos /app
 
 USER vayuos

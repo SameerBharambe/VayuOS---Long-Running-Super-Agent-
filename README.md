@@ -50,8 +50,9 @@ python -m venv .venv
 PATH="$PWD/.venv/bin:$PATH" pip install -e ".[dev]"
 export VAYUOS_LOCAL_SERVER_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(24))')"
 VAYUOS_LOCAL_ONLY=1 python -m ui.ui_server
-# Open http://127.0.0.1:8080/admin and send  Authorization: Bearer $VAYUOS_LOCAL_SERVER_TOKEN
-# (use a local reverse proxy or header-injecting client; leave the token empty for open local dev)
+# Browser sign-in: sets an HttpOnly SameSite=Strict cookie, then redirects to /admin
+python -m webbrowser "http://127.0.0.1:8080/admin?token=$VAYUOS_LOCAL_SERVER_TOKEN"
+# API clients keep sending:  Authorization: Bearer $VAYUOS_LOCAL_SERVER_TOKEN
 
 # 2. Direct OpenAI-compatible serving check
 curl -s http://127.0.0.1:8080/v1/chat/completions \
@@ -67,8 +68,11 @@ cp .env.example .env   # set VAYUOS_LOCAL_SERVER_TOKEN (16+ chars)
 docker compose up -d --build                                # vayuos on 127.0.0.1:8080
 docker compose --profile local-llm up -d ollama             # + Ollama on 127.0.0.1:11434
 docker compose --profile local-llm exec ollama ollama pull deepseek-r1:7b
-docker compose --profile observability up -d phoenix        # + Phoenix UI/OTLP on 127.0.0.1:6006
+docker compose --profile observability up -d --build       # + Phoenix UI/OTLP on 127.0.0.1:6006
+# Span export in Docker: set VAYUOS_INSTALL_OTEL=1 and VAYUOS_OTEL_SDK_EXPORT=1 in .env
 ```
+
+When `VAYUOS_LOCAL_SERVER_TOKEN` is set, browsers sign in once at `/admin?token=<token>`. `LocalServerGuard` checks the `Host` header first, sets an `HttpOnly; SameSite=Strict` session cookie, and redirects to the same path with the token removed from the URL. The Agent Console then calls `/agent-console/*` with that cookie. API clients keep using `Authorization: Bearer <token>`.
 
 All Compose services use `network_mode: host` and bind only to `127.0.0.1`. This lets `UnifiedModelRouter` keep its loopback-only rule for local providers. The `vayuos` service runs as non-root user `vayuos` (UID 10001), keeps `/data` in a named volume, and exposes a `/healthz` healthcheck.
 
@@ -82,12 +86,13 @@ All Compose services use `network_mode: host` and bind only to `127.0.0.1`. This
 | ApprovalQueue (`Approve Once` / `Deny`) | **Verified (built-in, tested)** | Single-use entries surfaced in `/admin` Agent Console |
 | MCP JSON-RPC adapter (`mcp.*`) | **Verified (built-in, tested)** | Tested against real local JSON-RPC servers; clean `unload()` |
 | Redacted JSONL traces + OTel span model | **Verified (built-in, tested)** | Built-in exporter; zero crash when SDK is absent |
+| OTLP/HTTP span export (`VAYUOS_OTEL_SDK_EXPORT=1`) | **Verified with a local collector (SDK optional)** | `pip install -e ".[otel]"` or build with `VAYUOS_INSTALL_OTEL=1`; posts spans to `OTEL_EXPORTER_OTLP_ENDPOINT` (default Phoenix `127.0.0.1:6006/v1/traces`); console `otel` status shows `enabled`, `sdk_installed`, `exported_spans`
 | OpenAI-compatible `/v1/chat/completions`, `/v1/models` | **Verified (built-in, tested)** | Local-first; client `local_only`; fail-closed 503; budget 402 |
 | LocalServerGuard (loopback Host + bearer token) | **Verified (built-in, tested)** | Enabled when `VAYUOS_LOCAL_SERVER_TOKEN` is set |
 | Agent Console (`/admin`) | **Verified by API + markup tests** | Visual browser screenshot not run in CI |
 | Golden eval (25 cases, 5 categories) | **Verified (built-in, tested)** | Gate 6; all categories must score 1.0 |
 | Ollama / LM Studio local models | **Optional external install** | Start Ollama (`local-llm` profile) and pull a model |
-| Phoenix / OTLP collector | **Optional external install** | `observability` profile; install `pip install -e ".[otel]"` for SDK forwarding |
+| Phoenix / OTLP collector | **Optional external install** | `observability` profile (`PHOENIX_HOST=127.0.0.1`); set `VAYUOS_OTEL_SDK_EXPORT=1` and install `pip install -e ".[otel]"` or build with `VAYUOS_INSTALL_OTEL=1` |
 | Skyvern or Playwright browser backend | **Optional external install** | `pip install -e ".[browser]"` or run Skyvern; clear error when missing |
 | Docker / Docker Compose stack | **Provided; not executed in this VM** | YAML validated; run `docker compose config` and `up` on a Docker host |
 
@@ -380,7 +385,7 @@ Published frontier evaluations demonstrate why runtime verification is orthogona
 * **Security vs. Capability (`AgentDojo`):** ETH Zurich & Invariant Labs documented an *inverse scaling law* where stronger tool-using models achieve higher benign utility yet suffer higher indirect prompt-injection **Attack Success Rate** under baseline delimiter defenses. VayuOS's `ProvenanceEnvelope` eliminates taint laundering at the OS perimeter (`0.0% ASR` without degrading `100.0%` benign utility).
 * **Coding, Function Calling & Policy (`SWE-bench Verified`, `BFCL`, `Tau-bench`, `GAIA`):** Top proprietary and open-weight models (`Claude Sonnet/Opus`, `Gemini Pro/Flash`, `DeepSeek-V4`, `Qwen3-Coder`, `MiniMax-M2.5`) supply generative reasoning via [`FreeLLMPool`](gateway/free_llm_pool.py) / `LiteLLM`, while VayuOS contributes deterministic `stage_draft -> signed_commit` anti-TOCTOU locks, lossless `CCR` context compression (`-99.6%` log volume), AST-verified skill synthesis, and 3-estimator OPE promotion.
 
-> **Honest Scope Note:** All table scores above were executed live (`evaluation_mode: "deterministic_harness_audit"`, `ruff`: `0` errors, `mypy`: `0` issues across `81` files, `pytest`: `195 passed`, `node --test`: `3 passed`, golden eval: `25/25`). To run end-to-end generative `pass@1` sweeps over external HuggingFace/JSONL splits, add server-side free keys in `.env` and run `vayuos oss-benchmark --dataset <path.jsonl> --json`.
+> **Honest Scope Note:** All table scores above were executed live (`evaluation_mode: "deterministic_harness_audit"`, `ruff`: `0` errors, `mypy`: `0` issues across `81` files, `pytest`: `198 passed`, `node --test`: `3 passed`, golden eval: `25/25`). To run end-to-end generative `pass@1` sweeps over external HuggingFace/JSONL splits, add server-side free keys in `.env` and run `vayuos oss-benchmark --dataset <path.jsonl> --json`.
 
 ### Local Verification Pipeline
 

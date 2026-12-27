@@ -5,9 +5,11 @@ from __future__ import annotations
 import json
 import re
 import socket
+import sys
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -26,9 +28,15 @@ from runtime.model_router import (
     ProviderConfig,
     UnifiedModelRouter,
 )
-from runtime.otel_exporter import OtelExporter
-from runtime.trace_store import TraceStore
+from runtime.otel_exporter import OtelExporter, reset_otel_sdk_state
+from runtime.trace_store import (
+    McpSpanContext,
+    TokenUsage,
+    TraceStep,
+    TraceStore,
+)
 from serving.local_openai import create_local_serving_router
+from ui.agent_console import AgentConsoleState
 from ui.ui_server import create_ui_app
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -499,6 +507,14 @@ def test_production_artifacts_and_release_docs_are_consistent() -> None:
     assert "0.0.0.0" not in dockerfile
     assert "API_KEY=" not in dockerfile
     assert "VOLUME [\"/data\"]" in dockerfile
+    # pip install . needs license metadata files inside the image context.
+    assert "COPY --chown=vayuos:vayuos LICENSE THIRD_PARTY_NOTICES.md ./" in dockerfile
+    assert "INSTALL_OTEL" in dockerfile
+    assert "vayuos:vayuos/vendor" in dockerfile or "COPY --chown=vayuos:vayuos vendor ./vendor" in dockerfile
+    assert vayuos["build"]["args"]["INSTALL_OTEL"] == "${VAYUOS_INSTALL_OTEL:-0}"
+    assert env["OTEL_SERVICE_NAME"] == "${OTEL_SERVICE_NAME:-vayuos}"
+    for required in ("LICENSE", "THIRD_PARTY_NOTICES.md", "vendor/ecc/NOTICE.md"):
+        assert (REPO_ROOT / required).is_file()
 
     ci_text = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     for gate in (
@@ -532,6 +548,9 @@ def test_production_artifacts_and_release_docs_are_consistent() -> None:
         "docker compose --profile observability up -d",
         "eval/agent_golden_eval.py",
         "/v1/chat/completions",
+        "/admin?token=",
+        "VAYUOS_OTEL_SDK_EXPORT=1",
+        "VAYUOS_INSTALL_OTEL=1",
     ):
         assert marker in readme, marker
     assert "```mermaid" in readme
@@ -542,3 +561,278 @@ def test_production_artifacts_and_release_docs_are_consistent() -> None:
     ledger = (REPO_ROOT / "results.tsv").read_text(encoding="utf-8").splitlines()
     assert ledger[0].split("\t")[:3] == ["cycle", "commit", "decision"]
     assert len(ledger) >= 2
+
+
+# ---------------------------------------------------------------------------
+# Browser sign-in with VAYUOS_LOCAL_SERVER_TOKEN set
+# ---------------------------------------------------------------------------
+
+
+def test_browser_signin_cookie_unlocks_admin_and_agent_console(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    token = "browser-signin-token-0123456789"
+    monkeypatch.setenv("VAYUOS_LOCAL_SERVER_TOKEN", token)
+    app = create_ui_app()
+    client = TestClient(app, base_url="http://127.0.0.1:8080")
+
+    assert client.get("/admin").status_code == 401
+    bad = client.get("/admin?token=wrong-token-0123456789", follow_redirects=False)
+    assert bad.status_code == 401
+    # Host check runs before the token exchange (DNS rebinding protection).
+    foreign = client.get(
+        f"/admin?token={token}",
+        headers={"Host": "evil.example.com"},
+        follow_redirects=False,
+    )
+    assert foreign.status_code == 403
+
+    signin = client.get(f"/admin?token={token}", follow_redirects=False)
+    assert signin.status_code == 303
+    assert signin.headers["location"] == "/admin"
+    set_cookie = signin.headers["set-cookie"]
+    assert "vayuos_local_session=" in set_cookie
+    lower_cookie = set_cookie.lower()
+    assert "httponly" in lower_cookie
+    assert "samesite=strict" in lower_cookie
+    assert token not in set_cookie
+
+    # The browser now works with the HttpOnly cookie and no Authorization header.
+    admin = client.get("/admin")
+    assert admin.status_code == 200
+    assert "Agent Console" in admin.text
+    state = client.get("/agent-console/state")
+    assert state.status_code == 200
+    run = client.post("/agent-console/demo/run")
+    assert run.status_code == 200
+    assert len(run.json()["traces"]) >= 1
+    pause = client.post("/agent-console/demo/approval")
+    assert pause.status_code == 200
+    pending = [entry for entry in pause.json()["approvals"] if entry["status"] == "PENDING"]
+    assert len(pending) == 1
+
+    # Other query parameters survive the redirect, and the token is removed.
+    kept = client.get(f"/admin?token={token}&view=traces", follow_redirects=False)
+    assert kept.status_code == 303
+    assert kept.headers["location"] == "/admin?view=traces"
+
+    # Forged cookies are rejected.
+    other = TestClient(app, base_url="http://127.0.0.1:8080")
+    other.cookies.set("vayuos_local_session", "forged-session-value")
+    assert other.get("/admin").status_code == 401
+
+    # Bearer token still works for API clients without any cookie.
+    api = TestClient(app, base_url="http://127.0.0.1:8080")
+    assert api.get("/admin", headers={"Authorization": f"Bearer {token}"}).status_code == 200
+    assert api.get("/agent-console/state").status_code == 401
+
+
+# ---------------------------------------------------------------------------
+# OpenTelemetry env wiring: real OTLP/HTTP export + zero crash without SDK
+# ---------------------------------------------------------------------------
+
+
+class _OtlpCollectorHandler(BaseHTTPRequestHandler):
+    def do_POST(self) -> None:  # noqa: N802
+        length = int(self.headers.get("Content-Length", "0"))
+        server: Any = self.server
+        server.requests.append(
+            {
+                "path": self.path,
+                "content_type": self.headers.get("Content-Type"),
+                "body": self.rfile.read(length),
+            }
+        )
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-protobuf")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+        return
+
+
+class _OtlpCollector(ThreadingHTTPServer):
+    def __init__(self) -> None:
+        super().__init__(("127.0.0.1", 0), _OtlpCollectorHandler)
+        self.requests: list[dict[str, Any]] = []
+
+    @property
+    def endpoint_url(self) -> str:
+        return f"http://127.0.0.1:{self.server_address[1]}/v1/traces"
+
+
+@contextmanager
+def _otlp_collector() -> Iterator[_OtlpCollector]:
+    server = _OtlpCollector()
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield server
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def _wire_step(secret: str = "sk-or-v1-supersecret1234567890") -> TraceStep:
+    return TraceStep(
+        trace_id="otel-wire-1",
+        turn=1,
+        step=1,
+        plugin_name="mcp.demo.search",
+        started_at=datetime(2026, 5, 1, tzinfo=UTC),
+        duration_ms=5.0,
+        read_only=True,
+        policy_decision="ALLOW",
+        model_id="deepseek-r1:7b",
+        token_usage=TokenUsage(prompt_tokens=11, completion_tokens=7, total_tokens=18),
+        agent=AgentIdentity(agent_id="otel-agent", tenant_id="acme", scopes=["mcp:read"]),
+        mcp=McpSpanContext(
+            method_name="tools/call",
+            session_id="sess-otel-1",
+            protocol_version="2025-06-18",
+            server_name="demo",
+        ),
+        error=f"provider echoed {secret}",
+    )
+
+
+def test_otel_env_wiring_without_sdk_never_crashes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("VAYUOS_OTEL_SDK_EXPORT", "1")
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:6006/v1/traces")
+    for module in (
+        "opentelemetry.sdk.trace",
+        "opentelemetry.sdk.resources",
+        "opentelemetry.sdk.trace.export",
+        "opentelemetry.exporter.otlp.proto.http.trace_exporter",
+    ):
+        monkeypatch.setitem(sys.modules, module, None)
+    reset_otel_sdk_state()
+    try:
+        exporter = OtelExporter()
+        assert exporter.emit_via_sdk is True
+        assert exporter.otlp_endpoint == "http://127.0.0.1:6006/v1/traces"
+        span = exporter.export_step(_wire_step())
+        assert span.name == "execute_tool"
+        assert span.attributes["gen_ai.request.model"] == "deepseek-r1:7b"
+        assert "sk-or-v1-supersecret1234567890" not in json.dumps(span.model_dump(mode="json"))
+        status = exporter.sdk_status()
+        assert status["enabled"] is True
+        assert status["sdk_installed"] is False
+        assert status["initialized"] is False
+        assert status["exported_spans"] == 0
+        assert "not installed" in str(status["error"])
+
+        # Standard OTEL_SDK_DISABLED turns export off even when the VayuOS flag is set.
+        monkeypatch.setenv("OTEL_SDK_DISABLED", "true")
+        assert OtelExporter().emit_via_sdk is False
+    finally:
+        reset_otel_sdk_state()
+
+
+def test_otel_spans_export_to_http_collector_when_enabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pytest.importorskip("opentelemetry.sdk.trace")
+    pytest.importorskip("opentelemetry.exporter.otlp.proto.http.trace_exporter")
+    from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (  # type: ignore[import-untyped]
+        ExportTraceServiceRequest,
+    )
+
+    with (
+        _otlp_collector() as collector,
+        _openai_server(name="local", content="ok", model="deepseek-r1:7b") as local,
+    ):
+        monkeypatch.setenv("VAYUOS_OTEL_SDK_EXPORT", "1")
+        monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", collector.endpoint_url)
+        monkeypatch.setenv("OTEL_SERVICE_NAME", "vayuos-smoke")
+        reset_otel_sdk_state()
+        try:
+            exporter = OtelExporter()
+            assert exporter.service_name == "vayuos-smoke"
+            exporter.export_step(_wire_step())
+            status = exporter.sdk_status()
+            assert status["enabled"] is True
+            assert status["sdk_installed"] is True
+            assert status["initialized"] is True
+            assert status["exported_spans"] == 1
+            assert exporter.last_export_error is None
+            assert collector.requests[0]["path"] == "/v1/traces"
+
+            # Agent Console demo traces export automatically through the same env wiring.
+            console = AgentConsoleState()
+            console.record_demo_results()
+            console_otel = console.snapshot()["otel"]
+            assert console_otel["service_name"] == "vayuos-smoke"
+            assert console_otel["enabled"] is True
+            assert console_otel["sdk_installed"] is True
+            assert console_otel["exported_spans"] >= 1
+            assert console_otel["endpoint"] == collector.endpoint_url
+
+            # The OpenAI-compatible serving route exports through the shared exporter too.
+            serving_router = UnifiedModelRouter(
+                local_providers=[
+                    ProviderConfig(
+                        name="ollama",
+                        base_url=local.base_url,
+                        model="deepseek-r1:7b",
+                        is_local=True,
+                    )
+                ]
+            )
+            serving_app = FastAPI()
+            serving_app.include_router(
+                create_local_serving_router(
+                    router=serving_router,
+                    trace_store=TraceStore(),
+                    identity=AgentIdentity(agent_id="a", tenant_id="t", scopes=["*"]),
+                    local_only_default=lambda: True,
+                    otel_exporter=console.otel_exporter,
+                )
+            )
+            served = TestClient(serving_app).post(
+                "/v1/chat/completions", json=_chat("hi", local_only=True)
+            )
+            assert served.status_code == 200
+            assert console.otel_exporter.sdk_exported >= console_otel["exported_spans"] + 1
+
+            bodies = [request["body"] for request in collector.requests]
+            assert len(bodies) >= 2
+            joined = b"".join(bodies)
+            assert b"sk-or-v1-supersecret1234567890" not in joined
+
+            decoded = ExportTraceServiceRequest()
+            decoded.ParseFromString(bodies[0])
+            resource_attrs = {
+                attr.key: attr.value.string_value
+                for resource_span in decoded.resource_spans
+                for attr in resource_span.resource.attributes
+            }
+            assert resource_attrs.get("service.name") == "vayuos-smoke"
+            attrs = {
+                attr.key: attr.value
+                for resource_span in decoded.resource_spans
+                for scope_span in resource_span.scope_spans
+                for span in scope_span.spans
+                for attr in span.attributes
+            }
+            for key in (
+                "gen_ai.request.model",
+                "gen_ai.usage.input_tokens",
+                "gen_ai.usage.output_tokens",
+                "mcp.method.name",
+                "mcp.session.id",
+                "mcp.protocol.version",
+                "vayu.policy.decision",
+                "vayu.tenant_id",
+                "vayu.agent_id",
+            ):
+                assert key in attrs, key
+            error_value = attrs["vayu.error"]
+            assert "sk-or-v1-supersecret1234567890" not in error_value.string_value
+            assert "[REDACTED]" in error_value.string_value
+        finally:
+            reset_otel_sdk_state()

@@ -1,9 +1,19 @@
-"""OpenTelemetry GenAI + MCP span export for local TraceStore steps."""
+"""OpenTelemetry GenAI + MCP span export for local TraceStore steps.
+
+Spans are always available through the built-in `OtelSpanData` model and OTLP-JSON
+dict. When `VAYUOS_OTEL_SDK_EXPORT=1` (or `emit_via_sdk=True`) and the optional
+`opentelemetry-sdk` + OTLP HTTP exporter are installed, spans are also sent to
+`OTEL_EXPORTER_OTLP_ENDPOINT` (default: self-hosted Phoenix at
+`http://127.0.0.1:6006/v1/traces`). Without the SDK, export never raises.
+"""
 
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Sequence
+import importlib.util
+import os
+import threading
+from collections.abc import Mapping, Sequence
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -12,7 +22,117 @@ from gateway.free_llm_pool import redact_secrets
 from runtime.trace_store import ExecutionTrace, TraceStep
 
 OtelAttributeValue = str | int | float | bool
+DEFAULT_OTEL_ENDPOINT = "http://127.0.0.1:6006/v1/traces"
+TRUTHY_FLAGS: frozenset[str] = frozenset({"1", "true", "yes", "on"})
 _ERROR_STATUSES: frozenset[str] = frozenset({"error", "denied", "budget_exceeded", "disabled"})
+
+_SDK_LOCK = threading.Lock()
+_SDK_TRACER: Any | None = None
+_SDK_PROVIDER: Any | None = None
+_SDK_TRACER_KEY: tuple[str, str] | None = None
+_SDK_STATUS: dict[str, Any] = {
+    "installed": False,
+    "initialized": False,
+    "error": None,
+    "endpoint": None,
+}
+
+
+def otel_sdk_enabled_from_env(env: Mapping[str, str] | None = None) -> bool:
+    """Return True when VayuOS OTel SDK export is enabled and not disabled by OTEL_SDK_DISABLED."""
+    source = os.environ if env is None else env
+    if source.get("OTEL_SDK_DISABLED", "").strip().lower() in TRUTHY_FLAGS:
+        return False
+    return source.get("VAYUOS_OTEL_SDK_EXPORT", "").strip().lower() in TRUTHY_FLAGS
+
+
+def otel_endpoint_from_env(env: Mapping[str, str] | None = None) -> str:
+    """Return the OTLP/HTTP traces endpoint, defaulting to local Phoenix."""
+    source = os.environ if env is None else env
+    return source.get("OTEL_EXPORTER_OTLP_ENDPOINT", "").strip() or DEFAULT_OTEL_ENDPOINT
+
+
+def otel_service_name_from_env(env: Mapping[str, str] | None = None) -> str:
+    """Return the OTel service name from `OTEL_SERVICE_NAME` or `vayuos`."""
+    source = os.environ if env is None else env
+    return source.get("OTEL_SERVICE_NAME", "").strip() or "vayuos"
+
+
+def _sdk_packages_installed() -> bool:
+    """Return True when the optional OTel SDK and OTLP/HTTP exporter can be imported."""
+    try:
+        return (
+            importlib.util.find_spec("opentelemetry.sdk.trace") is not None
+            and importlib.util.find_spec(
+                "opentelemetry.exporter.otlp.proto.http.trace_exporter"
+            )
+            is not None
+        )
+    except (ImportError, ValueError):
+        return False
+
+
+def reset_otel_sdk_state() -> None:
+    """Clear cached SDK exporter state (used by tests and after endpoint changes)."""
+    global _SDK_TRACER, _SDK_PROVIDER, _SDK_TRACER_KEY
+    with _SDK_LOCK:
+        _SDK_TRACER = None
+        _SDK_PROVIDER = None
+        _SDK_TRACER_KEY = None
+        _SDK_STATUS.update(installed=False, initialized=False, error=None, endpoint=None)
+
+
+def _get_sdk_tracer(service_name: str, endpoint: str) -> Any | None:
+    """Build and cache a real OTel SDK tracer that posts spans to `endpoint`."""
+    global _SDK_TRACER, _SDK_PROVIDER, _SDK_TRACER_KEY
+    key = (service_name, endpoint)
+    with _SDK_LOCK:
+        if _SDK_TRACER is not None and _SDK_TRACER_KEY == key:
+            return _SDK_TRACER
+        try:
+            from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+            from opentelemetry.sdk.resources import Resource
+            from opentelemetry.sdk.trace import TracerProvider
+            from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+        except Exception as exc:  # noqa: BLE001
+            _SDK_TRACER = None
+            _SDK_PROVIDER = None
+            _SDK_TRACER_KEY = None
+            _SDK_STATUS.update(
+                installed=False,
+                initialized=False,
+                error=(
+                    "opentelemetry-sdk not installed; install the optional 'otel' extra "
+                    f"({type(exc).__name__})"
+                ),
+                endpoint=endpoint,
+            )
+            return None
+        try:
+            provider = TracerProvider(resource=Resource.create({"service.name": service_name}))
+            provider.add_span_processor(SimpleSpanProcessor(OTLPSpanExporter(endpoint=endpoint)))
+            tracer: Any = provider.get_tracer("vayuos.otel_exporter", "1.0.0")
+        except Exception as exc:  # noqa: BLE001
+            _SDK_TRACER = None
+            _SDK_PROVIDER = None
+            _SDK_TRACER_KEY = None
+            _SDK_STATUS.update(
+                installed=True,
+                initialized=False,
+                error=f"OTel SDK setup failed: {type(exc).__name__}",
+                endpoint=endpoint,
+            )
+            return None
+        _SDK_TRACER = tracer
+        _SDK_PROVIDER = provider
+        _SDK_TRACER_KEY = key
+        _SDK_STATUS.update(
+            installed=True,
+            initialized=True,
+            error=None,
+            endpoint=endpoint,
+        )
+        return tracer
 
 
 class OtelSpanData(BaseModel):
@@ -99,25 +219,49 @@ def span_from_trace_step(step: TraceStep, *, service_name: str = "vayuos") -> Ot
 
 
 class OtelExporter:
-    """Built-in span exporter with optional zero-crash OpenTelemetry SDK forwarding."""
+    """Built-in span exporter with env-wired, zero-crash OpenTelemetry SDK forwarding."""
 
     def __init__(
         self,
         *,
-        service_name: str = "vayuos",
+        service_name: str | None = None,
         spans: list[OtelSpanData] | None = None,
-        emit_via_sdk: bool = False,
+        emit_via_sdk: bool | None = None,
+        otlp_endpoint: str | None = None,
     ) -> None:
-        self.service_name = service_name
+        self.service_name = service_name or otel_service_name_from_env()
         self.spans: list[OtelSpanData] = spans if spans is not None else []
-        self.emit_via_sdk = emit_via_sdk
+        self.emit_via_sdk = (
+            otel_sdk_enabled_from_env() if emit_via_sdk is None else emit_via_sdk
+        )
+        self.otlp_endpoint = otlp_endpoint or otel_endpoint_from_env()
+        self.sdk_exported = 0
+        self.last_export_error: str | None = None
+        if self.emit_via_sdk:
+            # Validate/install SDK exporter eagerly so status is accurate before first span.
+            _get_sdk_tracer(self.service_name, self.otlp_endpoint)
+
+    def sdk_status(self) -> dict[str, Any]:
+        """Return client-safe SDK export status (no secrets, never raises)."""
+        with _SDK_LOCK:
+            info = dict(_SDK_STATUS)
+        return {
+            "enabled": self.emit_via_sdk,
+            "endpoint": self.otlp_endpoint,
+            "sdk_installed": (
+                bool(info["installed"]) if self.emit_via_sdk else _sdk_packages_installed()
+            ),
+            "initialized": bool(info["initialized"]),
+            "exported_spans": self.sdk_exported,
+            "error": self.last_export_error or info["error"],
+        }
 
     def export_step(self, step: TraceStep) -> OtelSpanData:
         """Mirror one trace step as a span, redacting secrets before export."""
         span = span_from_trace_step(step, service_name=self.service_name)
         self.spans.append(span)
-        if self.emit_via_sdk:
-            self._try_emit_via_sdk(span)
+        if self.emit_via_sdk and self._emit_via_sdk(span):
+            self.sdk_exported += 1
         return span
 
     def export_trace(self, trace: ExecutionTrace) -> list[OtelSpanData]:
@@ -127,6 +271,31 @@ class OtelExporter:
     def export_steps(self, steps: Sequence[TraceStep]) -> list[OtelSpanData]:
         """Export a sequence of trace steps in order."""
         return [self.export_step(step) for step in steps]
+
+    def _emit_via_sdk(self, span: OtelSpanData) -> bool:
+        """Send one span through the OTel SDK OTLP/HTTP exporter; never raise."""
+        tracer = _get_sdk_tracer(self.service_name, self.otlp_endpoint)
+        if tracer is None:
+            with _SDK_LOCK:
+                self.last_export_error = str(_SDK_STATUS.get("error") or "OTel SDK unavailable")
+            return False
+        try:
+            from opentelemetry.trace import Status, StatusCode
+
+            otel_span = tracer.start_span(
+                name=span.name,
+                start_time=span.start_time_unix_nano,
+                attributes=dict(span.attributes),
+            )
+            otel_span.set_status(
+                Status(StatusCode.ERROR if span.status == "ERROR" else StatusCode.OK)
+            )
+            otel_span.end(end_time=span.end_time_unix_nano)
+        except Exception as exc:  # noqa: BLE001
+            self.last_export_error = f"OTel span export failed: {type(exc).__name__}"
+            return False
+        self.last_export_error = None
+        return True
 
     def to_otlp_dict(self) -> dict[str, Any]:
         """Return an OTLP-JSON-like resourceSpans payload for local collectors."""
@@ -175,19 +344,3 @@ class OtelExporter:
                 }
             ]
         }
-
-    @staticmethod
-    def _try_emit_via_sdk(span: OtelSpanData) -> None:
-        """Forward a span to opentelemetry-sdk when installed; never raise."""
-        try:
-            from opentelemetry import trace as otel_trace
-
-            tracer = otel_trace.get_tracer("vayuos.otel_exporter")
-            otel_span = tracer.start_span(
-                span.name,
-                start_time=span.start_time_unix_nano,
-                attributes=dict(span.attributes),
-            )
-            otel_span.end(end_time=span.end_time_unix_nano)
-        except Exception:  # noqa: BLE001
-            return

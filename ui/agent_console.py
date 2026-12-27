@@ -15,6 +15,7 @@ from runtime.approval_queue import ApprovalQueue
 from runtime.builtin_plugins import build_default_registry
 from runtime.identity import AgentIdentity
 from runtime.model_router import UnifiedModelRouter
+from runtime.otel_exporter import OtelExporter
 from runtime.plugin_registry import PluginExecution, PluginRegistry
 from runtime.policy_guard import PolicyGuard, SandboxConfig
 from runtime.trace_store import TraceStep, TraceStore
@@ -116,11 +117,22 @@ class AgentConsoleState:
             )
         )
         self.router = router if router is not None else UnifiedModelRouter.from_env()
+        self.otel_exporter = OtelExporter()
+        self._exported_steps: set[tuple[str, int]] = set()
         if local_only is None:
             env_flag = os.environ.get("VAYUOS_LOCAL_ONLY", "1").strip().lower()
             self.local_only = env_flag not in {"0", "false", "no"}
         else:
             self.local_only = local_only
+
+    def _export_trace(self, trace_id: str) -> None:
+        """Mirror new trace steps to OTel spans once (no-op duplicates skipped)."""
+        for step in self.trace_store.steps(trace_id):
+            key = (trace_id, step.step)
+            if key in self._exported_steps:
+                continue
+            self.otel_exporter.export_step(step)
+            self._exported_steps.add(key)
 
     def record_demo_results(self) -> PluginExecution:
         """Run the real memory loop to seed the trace inspector with a completed trace."""
@@ -131,17 +143,20 @@ class AgentConsoleState:
             trace_store=self.trace_store,
             policy_guard=self.policy_guard,
         )
+        trace_id = f"console-{int(datetime.now(UTC).timestamp() * 1000)}"
         result = loop.run(
             query="BM25 RRF Graphiti",
-            trace_id=f"console-{int(datetime.now(UTC).timestamp() * 1000)}",
+            trace_id=trace_id,
             approval_granted=True,
             identity=self.identity,
         )
+        self._export_trace(trace_id)
         return result.executions[-1]
 
     def request_demo_approval(self) -> PluginExecution:
         """Trigger a real paused Skyvern write action that lands in the approval queue."""
-        return self.registry.execute(
+        trace_id = f"approval-{int(datetime.now(UTC).timestamp() * 1000)}"
+        execution = self.registry.execute(
             "browser_automation",
             {
                 "action": "act",
@@ -150,9 +165,11 @@ class AgentConsoleState:
             },
             trace_store=self.trace_store,
             policy_guard=self.policy_guard,
-            trace_id=f"approval-{int(datetime.now(UTC).timestamp() * 1000)}",
+            trace_id=trace_id,
             identity=self.identity,
         )
+        self._export_trace(trace_id)
+        return execution
 
     def trace_views(self) -> list[TraceSummary]:
         summaries: list[TraceSummary] = []
@@ -239,7 +256,11 @@ class AgentConsoleState:
             "plugins": self.plugin_views(),
             "approvals": self.approval_views(),
             "router": self.router_view(),
-            "otel": {"service_name": "vayuos", "conventions": ["gen_ai.*", "mcp.*", "vayu.*"]},
+            "otel": {
+                "service_name": self.otel_exporter.service_name,
+                "conventions": ["gen_ai.*", "mcp.*", "vayu.*"],
+                **self.otel_exporter.sdk_status(),
+            },
         }
 
 

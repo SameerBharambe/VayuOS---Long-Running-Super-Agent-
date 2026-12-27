@@ -142,6 +142,12 @@ export interface AgentConsoleSnapshot {
   readonly otel: {
     readonly service_name: string;
     readonly conventions: readonly string[];
+    readonly enabled: boolean;
+    readonly endpoint: string;
+    readonly sdk_installed: boolean;
+    readonly initialized: boolean;
+    readonly exported_spans: number;
+    readonly error: string | null;
   };
 }
 

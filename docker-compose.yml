@@ -16,6 +16,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        INSTALL_OTEL: ${VAYUOS_INSTALL_OTEL:-0}
     image: vayuos:1.0-rc1
     container_name: vayuos
     restart: unless-stopped
@@ -39,6 +41,7 @@ services:
       VAYUOS_DATA_DIR: /data
       VAYUOS_OTEL_SDK_EXPORT: ${VAYUOS_OTEL_SDK_EXPORT:-0}
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://127.0.0.1:6006/v1/traces}
+      OTEL_SERVICE_NAME: ${OTEL_SERVICE_NAME:-vayuos}
     volumes:
       - vayuos_data:/data
     healthcheck:

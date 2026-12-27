@@ -21,6 +21,7 @@ from runtime.model_router import (
     ModelUnavailableError,
     UnifiedModelRouter,
 )
+from runtime.otel_exporter import OtelExporter
 from runtime.trace_store import TokenUsage, TraceStep, TraceStore, redact_dict
 
 DEFAULT_SERVING_AGENT_ID = "openai-serving"
@@ -162,6 +163,7 @@ def _record_serving_step(
     cost_usd: float,
     request_local_only: bool,
     duration_ms: float,
+    otel_exporter: OtelExporter | None = None,
 ) -> None:
     if trace_store is None:
         return
@@ -196,6 +198,8 @@ def _record_serving_step(
         trace_store.append(step)
     except ValueError:
         return
+    if otel_exporter is not None:
+        otel_exporter.export_step(step)
 
 
 def create_local_serving_router(
@@ -204,6 +208,7 @@ def create_local_serving_router(
     trace_store: TraceStore | None = None,
     identity: AgentIdentity | None = None,
     local_only_default: Callable[[], bool] | None = None,
+    otel_exporter: OtelExporter | None = None,
 ) -> APIRouter:
     """Create `/v1/models` and `/v1/chat/completions` backed by the local-first router."""
     model_router = router if router is not None else UnifiedModelRouter.from_env()
@@ -271,6 +276,7 @@ def create_local_serving_router(
                 cost_usd=exc.cost_usd,
                 request_local_only=local_only,
                 duration_ms=_elapsed_ms(),
+                otel_exporter=otel_exporter,
             )
             raise HTTPException(
                 status_code=status.HTTP_402_PAYMENT_REQUIRED,
@@ -294,6 +300,7 @@ def create_local_serving_router(
                 cost_usd=0.0,
                 request_local_only=local_only,
                 duration_ms=_elapsed_ms(),
+                otel_exporter=otel_exporter,
             )
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -320,6 +327,7 @@ def create_local_serving_router(
             cost_usd=response.cost_usd,
             request_local_only=local_only,
             duration_ms=_elapsed_ms(),
+            otel_exporter=otel_exporter,
         )
         usage = response.token_usage
         metadata: dict[str, Any] = {
