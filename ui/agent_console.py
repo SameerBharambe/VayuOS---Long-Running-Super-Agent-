@@ -150,22 +150,20 @@ class AgentConsoleState:
         if ghost_mode:
             self.set_ghost_mode(True)
 
-    def set_execution_mode(self, mode: ExecutionMode) -> ExecutionMode:
+    def set_execution_mode(self, mode: ExecutionMode) -> None:
         """Switch PLAN / APPROVE / AUTO for the policy guard and future runs."""
         if mode not in EXECUTION_MODES:
             raise ValueError(f"Invalid execution mode {mode!r}")
         self.execution_mode = mode
         self.policy_guard.execution_mode = mode
-        return mode
 
-    def set_ghost_mode(self, enabled: bool) -> bool:
+    def set_ghost_mode(self, enabled: bool) -> None:
         """Toggle zero-disk Ghost Mode; OTel outbound export is skipped unless opted in."""
         self.ghost_mode = bool(enabled)
         self.trace_store.set_ghost_mode(self.ghost_mode)
         self.otel_exporter.emit_via_sdk = self._base_emit_via_sdk and (
             not self.ghost_mode or self.ghost_otel_export
         )
-        return self.ghost_mode
 
     def purge_ghost_session(self, trace_id: str) -> bool:
         """Wipe an ephemeral ghost session from traces, approvals, OTel, checkpoints."""

@@ -90,10 +90,9 @@ class CheckpointStore:
         *,
         ghost_mode: bool = False,
     ) -> None:
-        self.ghost_mode: bool = bool(ghost_mode)
         self._dir: Path | None = (
             None
-            if self.ghost_mode
+            if ghost_mode
             else (Path(directory) if directory is not None else default_checkpoint_dir())
         )
         self._memory: dict[str, list[Checkpoint]] = {}
@@ -105,11 +104,6 @@ class CheckpointStore:
     def in_memory(cls) -> CheckpointStore:
         """Create a zero-disk in-memory checkpoint store."""
         return cls(ghost_mode=True)
-
-    @property
-    def directory(self) -> Path | None:
-        """Return the persistence directory, or None for in-memory stores."""
-        return self._dir
 
     @property
     def is_memory_only(self) -> bool:
@@ -156,17 +150,6 @@ class CheckpointStore:
         os.replace(tmp, path)
 
     # -- public API ----------------------------------------------------------
-    def save(self, checkpoint: Checkpoint) -> Checkpoint:
-        """Append a checkpoint (persisted unless Ghost Mode / in-memory)."""
-        with self._lock:
-            if self._dir is None:
-                self._memory.setdefault(checkpoint.thread_id, []).append(checkpoint)
-                return checkpoint
-            checkpoints = self._read_thread_locked(checkpoint.thread_id)
-            checkpoints.append(checkpoint)
-            self._write_thread_locked(checkpoint.thread_id, checkpoints)
-            return checkpoint
-
     def record(
         self,
         *,
@@ -176,7 +159,7 @@ class CheckpointStore:
         state: dict[str, Any],
         parent_checkpoint_id: str | None = None,
     ) -> Checkpoint:
-        """Build a new checkpoint with a unique id and save it."""
+        """Build a new checkpoint with a unique id and store it."""
         checkpoint = Checkpoint(
             thread_id=thread_id,
             checkpoint_id=f"cp_{uuid4().hex[:12]}",
@@ -185,7 +168,14 @@ class CheckpointStore:
             state=dict(state),
             parent_checkpoint_id=parent_checkpoint_id,
         )
-        return self.save(checkpoint)
+        with self._lock:
+            if self._dir is None:
+                self._memory.setdefault(thread_id, []).append(checkpoint)
+                return checkpoint
+            checkpoints = self._read_thread_locked(thread_id)
+            checkpoints.append(checkpoint)
+            self._write_thread_locked(thread_id, checkpoints)
+        return checkpoint
 
     def list_checkpoints(self, thread_id: str) -> list[Checkpoint]:
         """Return all checkpoints for one thread in creation order."""

@@ -181,13 +181,6 @@ class TraceStore:
         with self._lock:
             return self._steps.pop(trace_id, None) is not None
 
-    def purge_all(self) -> int:
-        """Clear every in-memory trace buffer; returns the number of removed traces."""
-        with self._lock:
-            count = len(self._steps)
-            self._steps.clear()
-            return count
-
     def next_step(self, trace_id: str) -> int:
         """Return the next sequential step number for trace_id."""
         with self._lock:

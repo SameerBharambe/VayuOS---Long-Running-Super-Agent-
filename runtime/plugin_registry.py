@@ -279,9 +279,7 @@ class PluginRegistry:
         entry = _require_entry(self._entries, plugin_name)
         plugin = entry.plugin
         mode: ExecutionMode = (
-            execution_mode
-            if execution_mode is not None
-            else getattr(policy_guard, "execution_mode", "APPROVE")
+            execution_mode if execution_mode is not None else policy_guard.execution_mode
         )
         if mode not in EXECUTION_MODES:
             raise ValueError(

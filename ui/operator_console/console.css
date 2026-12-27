@@ -665,6 +665,7 @@ body.is-embedded .console-header {
 
 .trace-policy-pills {
   display: flex;
+  align-items: center;
   gap: 6px;
   flex-wrap: wrap;
 }
@@ -1031,13 +1032,6 @@ body.is-embedded .console-header {
 
 .verify-meta {
   margin-left: 6px;
-}
-
-.trace-policy-pills {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
 }
 
 .checkpoint-bar {

@@ -87,19 +87,16 @@ class MemoryLoop:
         if self.ghost_mode:
             # Ghost Mode appends stay strictly in memory even on a disk-backed store.
             self.trace_store.set_ghost_mode(True)
-        if self.ghost_mode:
-            if checkpoint_store is None or not checkpoint_store.is_memory_only:
-                self.checkpoint_store = CheckpointStore.in_memory()
-            else:
-                self.checkpoint_store = checkpoint_store
+        if checkpoint_store is not None and (
+            not self.ghost_mode or checkpoint_store.is_memory_only
+        ):
+            self.checkpoint_store = checkpoint_store
         else:
             self.checkpoint_store = (
-                checkpoint_store if checkpoint_store is not None else CheckpointStore()
+                CheckpointStore.in_memory() if self.ghost_mode else CheckpointStore()
             )
         self.execution_mode: ExecutionMode = (
-            execution_mode
-            if execution_mode is not None
-            else getattr(policy_guard, "execution_mode", "APPROVE")
+            execution_mode if execution_mode is not None else policy_guard.execution_mode
         )
 
     # -- model answer --------------------------------------------------------
@@ -179,7 +176,6 @@ class MemoryLoop:
             identity=identity,
             execution_mode=mode,
             start_index=1,
-            prior_executions=[],
             prior_checkpoints=[],
             approval_granted=approval_granted,
         )
@@ -203,7 +199,6 @@ class MemoryLoop:
         state = dict(checkpoint.state)
         return self._execute_from_checkpoint(
             thread_id=thread_id,
-            checkpoint=checkpoint,
             state=state,
             trace_id=str(state.get("trace_id", thread_id)),
             start_index=checkpoint.step_index + 1,
@@ -234,7 +229,6 @@ class MemoryLoop:
         replay_trace_id = f"{original_trace_id}-replay-{uuid4().hex[:6]}"
         return self._execute_from_checkpoint(
             thread_id=thread_id,
-            checkpoint=checkpoint,
             state=state,
             trace_id=replay_trace_id,
             start_index=checkpoint.step_index,
@@ -259,35 +253,31 @@ class MemoryLoop:
         self,
         *,
         thread_id: str,
-        checkpoint: Checkpoint,
         state: dict[str, Any],
         trace_id: str,
         start_index: int,
         approval_granted: bool,
         execution_mode: ExecutionMode | None,
     ) -> MemoryLoopResult:
-        mode: ExecutionMode = execution_mode if execution_mode is not None else self.execution_mode
         state["approval_granted"] = approval_granted
         state["trace_id"] = trace_id
         raw_identity = state.get("identity")
-        identity: AgentIdentity | None = None
-        if isinstance(raw_identity, Mapping):
-            try:
-                identity = AgentIdentity.model_validate(dict(raw_identity))
-            except Exception:  # noqa: BLE001
-                identity = None
-        prior_checkpoints = self.checkpoint_store.list_checkpoints(thread_id)
+        identity = (
+            AgentIdentity.model_validate(dict(raw_identity))
+            if isinstance(raw_identity, Mapping)
+            else None
+        )
         return self._execute(
             state=state,
             trace_id=trace_id,
             thread_id=thread_id,
             identity=identity,
-            execution_mode=mode,
+            execution_mode=(
+                execution_mode if execution_mode is not None else self.execution_mode
+            ),
             start_index=start_index,
-            prior_executions=[],
-            prior_checkpoints=prior_checkpoints,
+            prior_checkpoints=self.checkpoint_store.list_checkpoints(thread_id),
             approval_granted=approval_granted,
-            resumed_from=checkpoint,
         )
 
     def _execute(
@@ -299,10 +289,8 @@ class MemoryLoop:
         identity: AgentIdentity | None,
         execution_mode: ExecutionMode,
         start_index: int,
-        prior_executions: list[PluginExecution],
         prior_checkpoints: list[Checkpoint],
         approval_granted: bool,
-        resumed_from: Checkpoint | None = None,
     ) -> MemoryLoopResult:
         tid = trace_id
         mode = execution_mode
@@ -318,12 +306,10 @@ class MemoryLoop:
             except ValueError:
                 as_of = None
 
-        executions: list[PluginExecution] = list(prior_executions)
+        executions: list[PluginExecution] = []
         checkpoint_ids: list[str] = [cp.checkpoint_id for cp in prior_checkpoints]
         parent_id: str | None = (
-            prior_checkpoints[-1].checkpoint_id
-            if prior_checkpoints
-            else (resumed_from.parent_checkpoint_id if resumed_from is not None else None)
+            prior_checkpoints[-1].checkpoint_id if prior_checkpoints else None
         )
 
         def _run(
@@ -467,7 +453,6 @@ class MemoryLoop:
             answer = str(act_out.get("answer", ""))
             abstained = bool(act_out.get("abstained", True))
             used_citation_ids = list(act_out.get("used_citation_ids", []))
-            state["model_answer"] = model_answer
             state["model_id"] = model_id
             state["token_usage"] = usage.model_dump(mode="json")
             state["cost_usd"] = cost_usd
@@ -586,21 +571,6 @@ class MemoryLoop:
             thread_id=thread_id,
             checkpoint_ids=list(checkpoint_ids or []),
         )
-
-    def checkpoint_views(self, thread_id: str) -> list[dict[str, Any]]:
-        """Return JSON-safe checkpoint summaries for one thread (newest last)."""
-        return [
-            {
-                "thread_id": cp.thread_id,
-                "checkpoint_id": cp.checkpoint_id,
-                "step_index": cp.step_index,
-                "stage_name": cp.stage_name,
-                "created_at": cp.created_at.isoformat(),
-                "parent_checkpoint_id": cp.parent_checkpoint_id,
-                "trace_id": cp.state.get("trace_id"),
-            }
-            for cp in self.checkpoint_store.list_checkpoints(thread_id)
-        ]
 
 
 def _stop_status(status: TraceStatus) -> MemoryLoopStatus:
