@@ -20,6 +20,7 @@ from gateway.free_llm_pool import FreeLLMPool, SafePortalLLMStatus
 from ontology.taint_tracker import ProvenanceEnvelope
 from runtime.confidence_gate import ConfidenceGate
 from runtime.spec_compiler import SpecCompiler
+from ui.agent_console import AgentConsoleState, create_agent_console_router
 from ui.portal_engine import (
     ExtractedDocument,
     execute_approved_deliverable,
@@ -1502,6 +1503,7 @@ def create_ui_router(
             used_live_llm=res["used_live_llm"],
         )
 
+    router.include_router(create_agent_console_router(AgentConsoleState()))
     return router
 
 

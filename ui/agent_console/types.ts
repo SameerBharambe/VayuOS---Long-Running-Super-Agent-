@@ -1,0 +1,163 @@
+/**
+ * Strict TypeScript contracts for the `/agent-console/*` API that powers the
+ * dsh + OpenShell style Agent Console (trace inspector, registry, approvals).
+ */
+
+export type PolicyDecisionLabel = "ALLOW" | "DENY" | "AWAIT_APPROVAL";
+export type BreakerStateLabel = "CLOSED" | "OPEN" | "HALF_OPEN";
+export type ApprovalStatusLabel = "PENDING" | "APPROVED" | "DENIED";
+export type TraceStatusLabel =
+  | "ok"
+  | "denied"
+  | "awaiting_approval"
+  | "error"
+  | "abstained"
+  | "budget_exceeded"
+  | "disabled";
+
+export interface TokenUsageView {
+  readonly prompt_tokens: number;
+  readonly completion_tokens: number;
+  readonly total_tokens: number;
+}
+
+export interface CitationRefView {
+  readonly source_id: string;
+  readonly source_type: string;
+  readonly page: number | null;
+  readonly bbox: readonly number[] | null;
+  readonly metadata: Readonly<Record<string, unknown>>;
+}
+
+export interface AgentIdentityView {
+  readonly agent_id: string;
+  readonly tenant_id: string;
+  readonly scopes: readonly string[];
+  readonly max_tokens_per_trace: number;
+  readonly max_cost_usd_per_trace: number;
+}
+
+export interface McpSpanView {
+  readonly method_name: string;
+  readonly session_id: string | null;
+  readonly protocol_version: string | null;
+  readonly server_name: string | null;
+}
+
+export interface TraceStepView {
+  readonly trace_id: string;
+  readonly turn: number;
+  readonly step: number;
+  readonly plugin_name: string;
+  readonly started_at: string;
+  readonly duration_ms: number;
+  readonly read_only: boolean;
+  readonly policy_decision: PolicyDecisionLabel;
+  readonly model_id: string | null;
+  readonly token_usage: TokenUsageView;
+  readonly cost_usd: number;
+  readonly status: TraceStatusLabel;
+  readonly error: string | null;
+  readonly input: Readonly<Record<string, unknown>>;
+  readonly output: Readonly<Record<string, unknown>>;
+  readonly citation_refs: readonly CitationRefView[];
+  readonly agent: AgentIdentityView | null;
+  readonly mcp: McpSpanView | null;
+}
+
+export interface TraceSummaryView {
+  readonly trace_id: string;
+  readonly created_at: string;
+  readonly updated_at: string;
+  readonly step_count: number;
+  readonly total_tokens: number;
+  readonly total_cost_usd: number;
+  readonly policies: readonly PolicyDecisionLabel[];
+  readonly steps: readonly TraceStepView[];
+}
+
+export interface PluginView {
+  readonly name: string;
+  readonly version: string;
+  readonly capabilities: readonly string[];
+  readonly read_only: boolean;
+  readonly capability_badge: "READ-ONLY" | "WRITE";
+  readonly action: string;
+  readonly enabled: boolean;
+  readonly breaker_state: BreakerStateLabel;
+  readonly consecutive_failures: number;
+  readonly failure_threshold: number;
+  readonly retry_in_seconds: number | null;
+  readonly input_schema: Readonly<Record<string, unknown>>;
+  readonly output_schema: Readonly<Record<string, unknown>>;
+  readonly is_mcp: boolean;
+}
+
+export interface ApprovalEntryView {
+  readonly approval_id: string;
+  readonly trace_id: string;
+  readonly turn: number;
+  readonly step: number;
+  readonly plugin_name: string;
+  readonly action: string;
+  readonly reason: string;
+  readonly payload_preview: Readonly<Record<string, unknown>>;
+  readonly status: ApprovalStatusLabel;
+  readonly consumed: boolean;
+  readonly created_at: string;
+  readonly decided_by: string | null;
+  readonly decided_at: string | null;
+}
+
+export interface BudgetMeterView {
+  readonly used_tokens: number;
+  readonly max_tokens: number;
+  readonly used_cost_usd: number;
+  readonly max_cost_usd: number;
+  readonly identity: AgentIdentityView;
+}
+
+export interface ProviderSummaryView {
+  readonly name: string;
+  readonly model: string;
+  readonly is_local: boolean;
+}
+
+export interface RouterView {
+  readonly local_only: boolean;
+  readonly active_provider: ProviderSummaryView | null;
+  readonly local_providers: readonly ProviderSummaryView[];
+  readonly cloud_fallback_configured: boolean;
+  readonly cloud_fallback: ProviderSummaryView | null;
+  readonly latest_trace_id: string | null;
+  readonly budget: BudgetMeterView;
+}
+
+export interface AgentConsoleSnapshot {
+  readonly identity: AgentIdentityView;
+  readonly traces: readonly TraceSummaryView[];
+  readonly plugins: readonly PluginView[];
+  readonly approvals: readonly ApprovalEntryView[];
+  readonly router: RouterView;
+  readonly otel: {
+    readonly service_name: string;
+    readonly conventions: readonly string[];
+  };
+}
+
+export interface ApprovalDecisionRequest {
+  readonly trace_id: string;
+  readonly step: number;
+  readonly approved: boolean;
+  readonly decided_by: string;
+}
+
+export const AGENT_CONSOLE_ENDPOINTS = {
+  state: "/agent-console/state",
+  pluginToggle: (pluginName: string): string =>
+    `/agent-console/plugins/${encodeURIComponent(pluginName)}/toggle`,
+  approvalDecision: "/agent-console/approvals/decide",
+  localOnlyToggle: "/agent-console/router/local-only",
+  demoRun: "/agent-console/demo/run",
+  demoApproval: "/agent-console/demo/approval",
+} as const;

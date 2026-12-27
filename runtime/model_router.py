@@ -11,6 +11,7 @@ import httpx
 from pydantic import BaseModel, Field, field_validator
 
 from gateway.free_llm_pool import redact_secrets
+from runtime.identity import AgentIdentity
 from runtime.local_server_guard import LOOPBACK_HOSTS
 from runtime.trace_store import TokenUsage
 
@@ -26,6 +27,23 @@ class ModelUnavailableError(RuntimeError):
         self.local_only = local_only
 
 
+class BudgetExceededError(RuntimeError):
+    """Raised when a request reaches or exceeds the identity's per-trace budget."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        token_usage: TokenUsage | None = None,
+        cost_usd: float = 0.0,
+        local_only: bool = False,
+    ) -> None:
+        super().__init__(message)
+        self.token_usage = token_usage if token_usage is not None else TokenUsage()
+        self.cost_usd = cost_usd
+        self.local_only = local_only
+
+
 class ProviderConfig(BaseModel):
     """OpenAI-compatible provider endpoint configuration."""
 
@@ -35,6 +53,8 @@ class ProviderConfig(BaseModel):
     api_key: str = ""
     is_local: bool = False
     timeout_seconds: float = Field(default=10.0, gt=0.0)
+    input_cost_per_1k_usd: float = Field(default=0.0, ge=0.0)
+    output_cost_per_1k_usd: float = Field(default=0.0, ge=0.0)
 
     @field_validator("base_url")
     @classmethod
@@ -81,7 +101,7 @@ class CompletionRequest(BaseModel):
 
 
 class CompletionResponse(BaseModel):
-    """Sanitized chat completion response with provider and usage metadata."""
+    """Sanitized chat completion response with provider, usage, and cost metadata."""
 
     content: str
     model_id: str
@@ -90,6 +110,7 @@ class CompletionResponse(BaseModel):
     fallback_used: bool
     request_local_only: bool
     token_usage: TokenUsage = Field(default_factory=TokenUsage)
+    cost_usd: float = 0.0
 
 
 class _ProviderCallError(RuntimeError):
@@ -110,6 +131,16 @@ def _env_get(source: Mapping[str, str], *names: str, default: str = "") -> str:
         if value:
             return value
     return default
+
+
+def _env_float(source: Mapping[str, str], name: str, default: float = 0.0) -> float:
+    raw = source.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return float(raw)
+    except ValueError:
+        return default
 
 
 class UnifiedModelRouter:
@@ -165,9 +196,7 @@ class UnifiedModelRouter:
                 ProviderConfig(
                     name="lmstudio",
                     base_url=_normalize_openai_base(lmstudio_base),
-                    model=_env_get(
-                        source, "VAYUOS_LMSTUDIO_MODEL", default=local_model
-                    ),
+                    model=_env_get(source, "VAYUOS_LMSTUDIO_MODEL", default=local_model),
                     api_key=_env_get(
                         source, "VAYUOS_LMSTUDIO_API_KEY", default="lmstudio-local"
                     ),
@@ -192,13 +221,16 @@ class UnifiedModelRouter:
                 name=provider_name,
                 base_url=cloud_base,
                 model=_env_get(
-                    source,
-                    "VAYUOS_CLOUD_MODEL",
-                    "OPENROUTER_MODEL",
-                    default="deepseek-chat",
+                    source, "VAYUOS_CLOUD_MODEL", "OPENROUTER_MODEL", default="deepseek-chat"
                 ),
                 api_key=cloud_key,
                 is_local=False,
+                input_cost_per_1k_usd=_env_float(
+                    source, "VAYUOS_CLOUD_INPUT_COST_PER_1K_USD"
+                ),
+                output_cost_per_1k_usd=_env_float(
+                    source, "VAYUOS_CLOUD_OUTPUT_COST_PER_1K_USD"
+                ),
             )
 
         return cls(local_providers=local_providers, cloud_fallback=cloud_fallback)
@@ -209,6 +241,33 @@ class UnifiedModelRouter:
         if not local_only and self._cloud_fallback is not None:
             ordered.append(self._cloud_fallback)
         return ordered
+
+    @property
+    def local_provider_names(self) -> list[str]:
+        return [provider.name for provider in self._local_providers]
+
+    @property
+    def cloud_fallback_provider(self) -> ProviderConfig | None:
+        return self._cloud_fallback
+
+    def describe(self) -> dict[str, Any]:
+        """Return client-safe provider metadata with no keys or secret values."""
+        return {
+            "local_providers": [
+                {"name": p.name, "model": p.model, "base_url": p.base_url, "is_local": True}
+                for p in self._local_providers
+            ],
+            "cloud_fallback": (
+                {
+                    "name": self._cloud_fallback.name,
+                    "model": self._cloud_fallback.model,
+                    "base_url": self._cloud_fallback.base_url,
+                    "is_local": False,
+                }
+                if self._cloud_fallback is not None
+                else None
+            ),
+        }
 
     def _call_provider(
         self, provider: ProviderConfig, request: CompletionRequest
@@ -234,9 +293,7 @@ class UnifiedModelRouter:
                     json=payload,
                 )
         except httpx.HTTPError as exc:
-            raise _ProviderCallError(
-                redact_secrets(str(exc), (provider.api_key,))
-            ) from exc
+            raise _ProviderCallError(redact_secrets(str(exc), (provider.api_key,))) from exc
 
         if response.status_code >= 400:
             raise _ProviderCallError(f"HTTP {response.status_code} from provider")
@@ -246,15 +303,25 @@ class UnifiedModelRouter:
                 data.get("choices", [{}])[0].get("message", {}).get("content", "") or ""
             )
             raw_usage = data.get("usage", {}) or {}
+            prompt_tokens = int(raw_usage.get("prompt_tokens", 0) or 0)
+            completion_tokens = int(raw_usage.get("completion_tokens", 0) or 0)
+            total_tokens = int(
+                raw_usage.get("total_tokens", prompt_tokens + completion_tokens) or 0
+            )
             usage = TokenUsage(
-                prompt_tokens=int(raw_usage.get("prompt_tokens", 0) or 0),
-                completion_tokens=int(raw_usage.get("completion_tokens", 0) or 0),
-                total_tokens=int(raw_usage.get("total_tokens", 0) or 0),
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                total_tokens=total_tokens,
             )
             model_id = str(data.get("model") or provider.model)
         except (ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
             raise _ProviderCallError("Malformed OpenAI-compatible response") from exc
 
+        cost_usd = round(
+            (prompt_tokens / 1000.0) * provider.input_cost_per_1k_usd
+            + (completion_tokens / 1000.0) * provider.output_cost_per_1k_usd,
+            8,
+        )
         return CompletionResponse(
             content=content,
             model_id=model_id,
@@ -263,18 +330,55 @@ class UnifiedModelRouter:
             fallback_used=not provider.is_local,
             request_local_only=request.local_only,
             token_usage=usage,
+            cost_usd=cost_usd,
         )
 
-    def complete(self, request: CompletionRequest) -> CompletionResponse:
+    def complete(
+        self,
+        request: CompletionRequest,
+        *,
+        identity: AgentIdentity | None = None,
+        prior_tokens: int = 0,
+        prior_cost_usd: float = 0.0,
+    ) -> CompletionResponse:
         """Serve a completion locally first; fail closed for local_only without cloud calls."""
+        if identity is not None and (
+            prior_tokens > identity.max_tokens_per_trace
+            or prior_cost_usd > identity.max_cost_usd_per_trace
+        ):
+            raise BudgetExceededError(
+                "Trace budget already exceeded before model call: "
+                f"tokens {prior_tokens}/{identity.max_tokens_per_trace}, "
+                f"cost ${prior_cost_usd:.6f}/${identity.max_cost_usd_per_trace:.6f}.",
+                cost_usd=prior_cost_usd,
+                local_only=request.local_only,
+            )
+
         errors: list[str] = []
         attempted: list[str] = []
         for provider in self.candidates(local_only=request.local_only):
             attempted.append(f"{provider.name}:{provider.model}")
             try:
-                return self._call_provider(provider, request)
+                response = self._call_provider(provider, request)
             except _ProviderCallError as exc:
                 errors.append(f"{provider.name}: {exc}")
+                continue
+            if identity is not None:
+                total_tokens = prior_tokens + response.token_usage.total_tokens
+                total_cost = round(prior_cost_usd + response.cost_usd, 8)
+                if (
+                    total_tokens > identity.max_tokens_per_trace
+                    or total_cost > identity.max_cost_usd_per_trace
+                ):
+                    raise BudgetExceededError(
+                        "Trace budget exceeded after model call: "
+                        f"tokens {total_tokens}/{identity.max_tokens_per_trace}, "
+                        f"cost ${total_cost:.6f}/${identity.max_cost_usd_per_trace:.6f}.",
+                        token_usage=response.token_usage,
+                        cost_usd=response.cost_usd,
+                        local_only=request.local_only,
+                    )
+            return response
 
         detail = "; ".join(errors) if errors else "no eligible providers configured"
         if request.local_only:

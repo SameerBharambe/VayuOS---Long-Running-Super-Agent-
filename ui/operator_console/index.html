@@ -109,8 +109,97 @@
         </div>
       </section>
     </div>
+
+    <section class="agent-console" id="agent-console" aria-labelledby="agent-console-heading">
+      <div class="panel-head">
+        <div>
+          <p class="eyebrow">DSH + OPENSHELL RUNTIME</p>
+          <h2 id="agent-console-heading" class="panel-title">Agent Console: Trace Inspector, Plugins &amp; Approvals</h2>
+        </div>
+        <div class="radar-meta">
+          <span class="mono-pill" id="agent-router-provider">provider: local</span>
+          <span class="mono-pill" id="agent-local-only-badge">local_only: ON</span>
+          <span class="mono-pill" id="agent-identity-badge">agent: console-operator</span>
+        </div>
+      </div>
+
+      <div class="panel router-bar" aria-label="Model router and privacy bar">
+        <div class="router-bar-left">
+          <div class="router-meta">
+            <strong class="router-title">Model Router &amp; Privacy Bar</strong>
+            <span class="mono-pill" id="agent-active-provider">active: local</span>
+            <span class="mono-pill" id="agent-cloud-fallback">cloud fallback: disabled</span>
+            <span class="mono-pill" id="agent-local-only-indicator">local_only: ON</span>
+          </div>
+          <div class="meter-row">
+            <div class="meter-labels"><span>Trace token budget</span><span id="agent-token-meter-label">0 / 0 tokens</span></div>
+            <div class="meter-track"><div class="meter-fill" id="agent-token-meter"></div></div>
+          </div>
+          <div class="meter-row">
+            <div class="meter-labels"><span>Trace cost budget</span><span id="agent-cost-meter-label">$0.0000 / $0.0000</span></div>
+            <div class="meter-track"><div class="meter-fill" id="agent-cost-meter"></div></div>
+          </div>
+        </div>
+        <div class="router-bar-actions">
+          <button type="button" id="agent-toggle-local-only" class="cmd-btn">Toggle local_only</button>
+          <button type="button" id="agent-refresh-btn" class="cmd-btn">Refresh State</button>
+          <button type="button" id="agent-demo-run-btn" class="swipe-btn swipe-up">Run Demo Trace</button>
+          <button type="button" id="agent-demo-approval-btn" class="swipe-btn swipe-right">Request Paused Write</button>
+        </div>
+      </div>
+
+      <div class="agent-grid">
+        <section class="panel trace-inspector-panel" aria-labelledby="trace-inspector-heading">
+          <div class="panel-head">
+            <div>
+              <p class="eyebrow">STEP-BY-STEP EXECUTION TRACE</p>
+              <h3 id="trace-inspector-heading" class="panel-subtitle">Execution Trace Inspector</h3>
+            </div>
+            <div class="trace-filters">
+              <label class="sr-only" for="trace-policy-filter">Filter by policy decision</label>
+              <select id="trace-policy-filter" class="topbar-select">
+                <option value="ALL">All policies</option>
+                <option value="ALLOW">ALLOW</option>
+                <option value="DENY">DENY</option>
+                <option value="AWAIT_APPROVAL">AWAIT_APPROVAL</option>
+              </select>
+              <label class="sr-only" for="trace-plugin-filter">Filter by plugin name</label>
+              <input id="trace-plugin-filter" class="term-input trace-filter-input" type="text" placeholder="Filter plugin...">
+            </div>
+          </div>
+          <div id="trace-timeline" class="trace-timeline" aria-live="polite">
+            <p class="console-empty">No execution traces recorded yet.</p>
+          </div>
+        </section>
+
+        <section class="panel approval-panel" aria-labelledby="approval-heading">
+          <div class="panel-head">
+            <div>
+              <p class="eyebrow">HUMAN-IN-THE-LOOP GATE</p>
+              <h3 id="approval-heading" class="panel-subtitle">Approval Queue</h3>
+            </div>
+            <span class="mono-pill" id="approval-count">0 pending</span>
+          </div>
+          <div id="approval-queue" class="approval-queue" aria-live="polite">
+            <p class="console-empty">No paused write actions.</p>
+          </div>
+        </section>
+      </div>
+
+      <section class="panel plugin-registry-panel" aria-labelledby="plugin-registry-heading">
+        <div class="panel-head">
+          <div>
+            <p class="eyebrow">CORDIS-STYLE PLUGIN COMPOSITION</p>
+            <h3 id="plugin-registry-heading" class="panel-subtitle">Plugin &amp; MCP Registry</h3>
+          </div>
+          <span class="mono-pill" id="plugin-registry-count">0 plugins</span>
+        </div>
+        <div id="plugin-registry-grid" class="plugin-grid" aria-live="polite"></div>
+      </section>
+    </section>
   </main>
 
   <script src="/ui/operator_console/console.js" defer></script>
+  <script src="/ui/operator_console/agent_console.js" defer></script>
 </body>
 </html>

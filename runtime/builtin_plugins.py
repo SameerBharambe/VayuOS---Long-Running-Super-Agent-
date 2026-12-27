@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import re
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+import httpx
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from memory.quarantine_manager import QuarantineManager, VerificationProof
 from memory.temporal_store import GraphitiTemporalStore, SupermemoryStore
@@ -258,43 +261,176 @@ class DocumentParsePlugin(VayuPlugin):
         return PluginResult(output=output.model_dump(mode="json"), citation_refs=citations)
 
 
-# --- optional browser automation (Playwright / Skyvern backend) ---
+# --- Skyvern-style browser automation with optional Playwright CDP attach ---
+
+_SKYVERN_TERMINAL_STATUSES: frozenset[str] = frozenset(
+    {"completed", "failed", "terminated", "canceled", "cancelled", "timed_out"}
+)
+
+
+def _env_first(*names: str) -> str | None:
+    for name in names:
+        value = os.environ.get(name, "").strip()
+        if value:
+            return value
+    return None
 
 
 class BrowserInput(BaseModel):
-    """Browser navigate or form-submit request."""
+    """Browser navigate, Skyvern-style act/extract, or form-submit request."""
 
-    url: str = Field(min_length=1)
-    action: Literal["navigate", "form_submit"] = "navigate"
+    model_config = ConfigDict(populate_by_name=True)
+
+    url: str = ""
+    action: Literal["navigate", "act", "extract", "form_submit"] = "navigate"
+    prompt: str | None = None
+    extract_schema: dict[str, Any] | None = Field(default=None, alias="schema")
     form_data: dict[str, str] = Field(default_factory=dict)
     submit_selector: str | None = None
+    cdp_url: str | None = None
+    skyvern_base_url: str | None = None
+
+    @model_validator(mode="after")
+    def _validate_action_requirements(self) -> BrowserInput:
+        if self.action == "navigate" and not self.url.strip():
+            raise ValueError("url is required for navigate")
+        if self.action in {"act", "extract"} and not (self.prompt or "").strip():
+            raise ValueError(f"prompt is required for {self.action}")
+        return self
 
 
 class BrowserOutput(BaseModel):
-    """Outcome of a browser action."""
+    """Outcome of a browser action from Skyvern or Playwright."""
 
-    title: str
-    url: str
-    action: Literal["navigate", "form_submit"]
+    action: Literal["navigate", "act", "extract", "form_submit"]
+    backend: Literal["skyvern", "playwright"]
+    url: str = ""
+    title: str = ""
+    result: str | None = None
+    extracted: dict[str, Any] | None = None
+    task_id: str | None = None
+    status: str = "completed"
 
 
 class BrowserAutomationPlugin(VayuPlugin):
-    """Write-capable browser automation adapter; always requires human approval."""
+    """Write-capable browser harness: Skyvern act/extract plus Playwright CDP attach."""
 
     name = "browser_automation"
-    version = "0.1.0"
-    capabilities = ("browser", "form_submit")
+    version = "0.2.0"
+    capabilities = ("browser", "skyvern_act", "skyvern_extract", "cdp")
     input_schema = BrowserInput
     output_schema = BrowserOutput
     read_only = False
     action = "form_submit"
 
-    def execute(self, ctx: PluginContext, payload: BaseModel) -> PluginResult:
-        browser_input = (
-            payload
-            if isinstance(payload, BrowserInput)
-            else BrowserInput.model_validate(payload.model_dump())
+    def __init__(
+        self,
+        *,
+        skyvern_base_url: str | None = None,
+        cdp_url: str | None = None,
+        skyvern_api_key: str = "",
+        skyvern_timeout_seconds: float = 10.0,
+        transport: httpx.BaseTransport | None = None,
+    ) -> None:
+        self.skyvern_base_url = skyvern_base_url
+        self.cdp_url = cdp_url
+        self.skyvern_api_key = skyvern_api_key
+        self.skyvern_timeout_seconds = skyvern_timeout_seconds
+        self.transport = transport
+
+    def _resolved_skyvern_base(self, payload: BrowserInput) -> str | None:
+        base = (
+            payload.skyvern_base_url
+            or self.skyvern_base_url
+            or _env_first("VAYUOS_SKYVERN_BASE_URL", "SKYVERN_BASE_URL")
         )
+        return base.rstrip("/") if base else None
+
+    def _resolved_cdp_url(self, payload: BrowserInput) -> str:
+        return (
+            payload.cdp_url
+            or self.cdp_url
+            or _env_first("VAYUOS_CDP_URL", "CDP_URL")
+            or "http://127.0.0.1:9222"
+        )
+
+    def _skyvern_request_json(
+        self, base: str, payload: BrowserInput, body: dict[str, Any]
+    ) -> dict[str, Any]:
+        headers = {"Content-Type": "application/json"}
+        api_key = self.skyvern_api_key or _env_first("SKYVERN_API_KEY", "VAYUOS_SKYVERN_API_KEY")
+        if api_key:
+            headers["x-api-key"] = api_key
+        with httpx.Client(
+            timeout=min(self.skyvern_timeout_seconds, 10.0),
+            transport=self.transport,
+            trust_env=False,
+        ) as client:
+            response = client.post(f"{base}/api/v1/tasks", headers=headers, json=body)
+            if response.status_code >= 400:
+                raise RuntimeError(f"Skyvern API returned HTTP {response.status_code}")
+            raw_data: Any = response.json()
+            if not isinstance(raw_data, dict):
+                raise RuntimeError("Skyvern API returned a non-object task payload")
+            data: dict[str, Any] = {str(k): v for k, v in raw_data.items()}
+            deadline = time.monotonic() + self.skyvern_timeout_seconds
+            task_id = str(data.get("task_id") or data.get("id") or "")
+            while (
+                task_id
+                and str(data.get("status", "")).lower() not in _SKYVERN_TERMINAL_STATUSES
+                and "output" not in data
+                and "result" not in data
+                and "extracted_data" not in data
+                and time.monotonic() < deadline
+            ):
+                time.sleep(0.05)
+                poll = client.get(f"{base}/api/v1/tasks/{task_id}", headers=headers)
+                if poll.status_code >= 400:
+                    raise RuntimeError(f"Skyvern poll returned HTTP {poll.status_code}")
+                poll_data: Any = poll.json()
+                if not isinstance(poll_data, dict):
+                    raise RuntimeError("Skyvern poll returned a non-object payload")
+                data = {str(k): v for k, v in poll_data.items()}
+            return data
+
+    def _run_skyvern(self, base: str, payload: BrowserInput) -> BrowserOutput:
+        body: dict[str, Any] = {
+            "prompt": payload.prompt or "",
+            "url": payload.url or "about:blank",
+            "engine": "skyvern-2.0",
+        }
+        if payload.action == "extract" and payload.extract_schema is not None:
+            body["data_extraction_schema"] = payload.extract_schema
+        data = self._skyvern_request_json(base, payload, body)
+        status = str(data.get("status", "completed")).lower()
+        if status in {"failed", "terminated", "canceled", "cancelled", "timed_out"}:
+            raise RuntimeError(f"Skyvern task failed with status {status!r}")
+        task_id = str(data.get("task_id") or data.get("id") or "") or None
+        extracted: dict[str, Any] | None = None
+        result_text: str | None = None
+        raw_output = (
+            data.get("extracted_data")
+            if payload.action == "extract"
+            else data.get("result", data.get("output"))
+        )
+        if isinstance(raw_output, dict):
+            if payload.action == "extract":
+                extracted = raw_output
+            result_text = str(raw_output)
+        elif raw_output is not None:
+            result_text = str(raw_output)
+        return BrowserOutput(
+            action=payload.action,
+            backend="skyvern",
+            url=str(data.get("url") or payload.url),
+            title=str(data.get("title") or ""),
+            result=result_text,
+            extracted=extracted,
+            task_id=task_id,
+            status=status,
+        )
+
+    def _run_playwright(self, payload: BrowserInput) -> BrowserOutput:
         try:
             from playwright.sync_api import sync_playwright
         except ImportError as exc:
@@ -302,27 +438,82 @@ class BrowserAutomationPlugin(VayuPlugin):
                 "Browser automation backend (Playwright/Skyvern) is not installed."
             ) from exc
 
+        cdp = self._resolved_cdp_url(payload)
         with sync_playwright() as playwright:
-            browser = playwright.chromium.launch(headless=True)
-            page = browser.new_page()
-            page.goto(browser_input.url, timeout=15_000)
-            if browser_input.action == "form_submit":
-                for selector, value in browser_input.form_data.items():
-                    page.fill(selector, value)
-                if browser_input.submit_selector:
-                    page.click(browser_input.submit_selector)
-                    page.wait_for_load_state("networkidle")
-            output = BrowserOutput(
-                title=page.title(), url=page.url, action=browser_input.action
+            browser = playwright.chromium.connect_over_cdp(cdp)
+            page = (
+                browser.contexts[0].pages[0]
+                if browser.contexts and browser.contexts[0].pages
+                else browser.new_page()
             )
+            result_text: str | None = None
+            extracted: dict[str, Any] | None = None
+            if payload.action == "navigate":
+                page.goto(payload.url, timeout=15_000)
+            elif payload.action == "form_submit":
+                page.goto(payload.url, timeout=15_000)
+                for selector, value in payload.form_data.items():
+                    page.fill(selector, value)
+                if payload.submit_selector:
+                    page.click(payload.submit_selector)
+                    page.wait_for_load_state("networkidle")
+            elif payload.action == "act":
+                act_fn = getattr(page, "act", None)
+                if not callable(act_fn):
+                    browser.close()
+                    raise RuntimeError(
+                        "Natural-language act needs a Skyvern backend or a Skyvern-patched "
+                        "Playwright page.act."
+                    )
+                act_result = act_fn(payload.prompt or "")
+                result_text = str(act_result) if act_result is not None else None
+            elif payload.action == "extract":
+                extract_fn = getattr(page, "extract", None)
+                if not callable(extract_fn):
+                    browser.close()
+                    raise RuntimeError(
+                        "Natural-language extract needs a Skyvern backend or a Skyvern-patched "
+                        "Playwright page.extract."
+                    )
+                if payload.extract_schema is not None:
+                    extract_result = extract_fn(payload.prompt or "", schema=payload.extract_schema)
+                else:
+                    extract_result = extract_fn(payload.prompt or "")
+                if isinstance(extract_result, dict):
+                    extracted = {str(k): v for k, v in extract_result.items()}
+                else:
+                    result_text = str(extract_result) if extract_result is not None else None
+            title = page.title()
+            final_url = page.url
             browser.close()
+        return BrowserOutput(
+            action=payload.action,
+            backend="playwright",
+            url=final_url,
+            title=title,
+            result=result_text,
+            extracted=extracted,
+        )
+
+    def execute(self, ctx: PluginContext, payload: BaseModel) -> PluginResult:
+        browser_input = (
+            payload
+            if isinstance(payload, BrowserInput)
+            else BrowserInput.model_validate(payload.model_dump())
+        )
+        skyvern_base = self._resolved_skyvern_base(browser_input)
+        if skyvern_base is not None and browser_input.action in {"act", "extract"}:
+            output = self._run_skyvern(skyvern_base, browser_input)
+        else:
+            output = self._run_playwright(browser_input)
+        source_id = output.task_id or output.url or "browser://page"
         return PluginResult(
             output=output.model_dump(mode="json"),
             citation_refs=[
                 CitationRef(
-                    source_id=output.url,
-                    source_type="browser_page",
-                    metadata={"title": output.title},
+                    source_id=source_id,
+                    source_type="skyvern_task" if output.backend == "skyvern" else "browser_page",
+                    metadata={"title": output.title, "backend": output.backend},
                 )
             ],
         )
@@ -338,6 +529,7 @@ class ActInput(BaseModel):
     entries: list[dict[str, Any]] = Field(default_factory=list)
     edges: list[dict[str, Any]] = Field(default_factory=list)
     citations: list[CitationRef] = Field(default_factory=list)
+    model_answer: str | None = None
 
 
 class ActOutput(BaseModel):
@@ -391,6 +583,17 @@ class MemoryActPlugin(VayuPlugin):
             if snippet:
                 snippets.append(snippet)
                 used_ids.append(citation.source_id)
+
+        model_answer = (act_input.model_answer or "").strip()
+        if model_answer:
+            output = ActOutput(
+                answer=model_answer,
+                abstained=False,
+                used_citation_ids=[citation.source_id for citation in act_input.citations],
+            )
+            return PluginResult(
+                output=output.model_dump(mode="json"), citation_refs=act_input.citations
+            )
 
         if not snippets:
             output = ActOutput(

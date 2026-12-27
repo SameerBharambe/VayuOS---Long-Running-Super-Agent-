@@ -12,9 +12,12 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, field_validator
 
 from gateway.free_llm_pool import redact_secrets
+from runtime.identity import AgentIdentity
 
 PolicyDecisionLabel = Literal["ALLOW", "DENY", "AWAIT_APPROVAL"]
-TraceStatus = Literal["ok", "denied", "awaiting_approval", "error", "abstained"]
+TraceStatus = Literal[
+    "ok", "denied", "awaiting_approval", "error", "abstained", "budget_exceeded", "disabled"
+]
 
 _SENSITIVE_KEY_RE = re.compile(
     r"(api[_-]?key|token|secret|password|passwd|authorization|bearer|credential)",
@@ -32,6 +35,24 @@ class TokenUsage(BaseModel):
     prompt_tokens: int = Field(default=0, ge=0)
     completion_tokens: int = Field(default=0, ge=0)
     total_tokens: int = Field(default=0, ge=0)
+
+
+class TraceUsage(BaseModel):
+    """Aggregated token and cost usage across one trace."""
+
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    total_tokens: int = 0
+    cost_usd: float = 0.0
+
+
+class McpSpanContext(BaseModel):
+    """MCP protocol metadata carried on a trace step for OpenTelemetry export."""
+
+    method_name: str = "tools/call"
+    session_id: str | None = None
+    protocol_version: str | None = None
+    server_name: str | None = None
 
 
 class CitationRef(BaseModel):
@@ -64,11 +85,14 @@ class TraceStep(BaseModel):
     policy_decision: PolicyDecisionLabel
     model_id: str | None = None
     token_usage: TokenUsage = Field(default_factory=TokenUsage)
+    cost_usd: float = Field(default=0.0, ge=0.0)
     input: dict[str, Any] = Field(default_factory=dict)
     output: dict[str, Any] = Field(default_factory=dict)
     citation_refs: list[CitationRef] = Field(default_factory=list)
     status: TraceStatus = "ok"
     error: str | None = None
+    agent: AgentIdentity | None = None
+    mcp: McpSpanContext | None = None
 
 
 class ExecutionTrace(BaseModel):
@@ -146,6 +170,27 @@ class TraceStore:
             created_at=steps[0].started_at,
             updated_at=steps[-1].started_at,
             steps=steps,
+        )
+
+    def trace_ids(self) -> list[str]:
+        """Return all trace IDs in insertion order."""
+        with self._lock:
+            return list(self._steps)
+
+    def steps(self, trace_id: str) -> list[TraceStep]:
+        """Return a copy of all steps for trace_id."""
+        with self._lock:
+            return list(self._steps.get(trace_id, []))
+
+    def usage(self, trace_id: str) -> TraceUsage:
+        """Sum token and USD cost usage already recorded for trace_id."""
+        with self._lock:
+            recorded = list(self._steps.get(trace_id, []))
+        return TraceUsage(
+            prompt_tokens=sum(step.token_usage.prompt_tokens for step in recorded),
+            completion_tokens=sum(step.token_usage.completion_tokens for step in recorded),
+            total_tokens=sum(step.token_usage.total_tokens for step in recorded),
+            cost_usd=round(sum(step.cost_usd for step in recorded), 8),
         )
 
     @staticmethod
