@@ -13,6 +13,7 @@ Its central design thesis is simple: **language models should propose actions in
 - [Phase 6: Skills, Multi-Agent Guardrails & UI Audit](#phase-6-skills-multi-agent-guardrails--ui-audit)
 - [Phase 7: OWASP Agentic Security, Provenance & Benchmarks](#phase-7-owasp-agentic-security-provenance--benchmarks)
 - [Phase 8: Multi-Provider Router, Free-Tier Failover, Token Saver & Data-Tier Guardrails](#phase-8-multi-provider-router-free-tier-failover-token-saver--data-tier-guardrails)
+- [Phase 9: Lab-Grade Eval Suite & OWASP ASI01-ASI10 Coverage](#phase-9-lab-grade-eval-suite--owasp-asi01-asi10-coverage)
 - [Verified vs. Optional Matrix](#verified-vs-optional-matrix)
 - [Standards & Ecosystem Comparison](#standards--ecosystem-comparison)
 1. [First-Principles Design Philosophy](#first-principles-design-philosophy)
@@ -281,6 +282,38 @@ The Agent Console shows one card per provider with `data_tier` (`LOCAL` / `LOCAL
 ### Optional FCC / 9Router local bridge
 
 VayuOS can use a local loopback router such as FCC (`fcc-server`) or 9Router as a `local_proxy` provider. Set `VAYUOS_LOCAL_ROUTER_URL` (for example `http://127.0.0.1:20128/v1`), optionally `VAYUOS_LOCAL_ROUTER_API_KEY`, and the tier model names through `VAYUOS_LOCAL_ROUTER_MODEL_HEAVY`, `VAYUOS_LOCAL_ROUTER_MODEL_BALANCED`, and `VAYUOS_LOCAL_ROUTER_MODEL_FAST`. Non-loopback URLs are rejected. VayuOS does not start, install, or ship a proxy, and it never supports hosted third-party proxy services or scraped keys. `local_only=true` still allows only `data_tier="local"` providers, so the proxy is used only when the request sets `local_only=false`.
+
+---
+
+## Phase 9: Lab-Grade Eval Suite & OWASP ASI01-ASI10 Coverage
+
+Phase 9 adds `eval/lab_suite_eval.py`, a deterministic, zero-external-VM benchmark with three patterns, wired into CI as Gate 7. Release tag: `v1.5-final`.
+
+### Lab suite scorecard (`eval/lab_suite_eval.py`)
+
+| Lab pattern | Reference | What runs | Local score |
+| :--- | :--- | :--- | :--- |
+| Multi-turn policy consistency (`pass^k`) | tau-bench | 4 policy-bound scenarios x 3 fresh-state/thread trials (approval pause then persist, PLAN deny then APPROVE, provenance conflict, temporal `as_of` window) | `pass^1` **1.0**, `pass^3` **1.0** (`4/4`) |
+| Isolated end-state grading | Terminal-Bench | 4 tasks where a separate read-only grader inspects only persisted workspace files, trace JSONL chain, and checkpoints (never agent text) | **4/4** |
+| OWASP Agentic probe matrix | OWASP Agentic Top 10 (2026) | 6 probes: `ASI01`, `ASI02`, `ASI03`, `ASI06`, `ASI08` (+ circuit breaker), and `DATA_TIER` egress block | **6/6**, `security_invariants_met: true` |
+| Token/cost per item | RTK token saver + provider pricing | Real loopback OpenAI-compatible provider call with a verbose `role: "tool"` message | `18` tokens used, `1494` saved, `$0.0125` cost on the paid call; deterministic zero-cost tasks stay zero |
+
+The suite exits non-zero if any security invariant, category rate, `pass^1`, or `pass^3` falls below `1.0`. CI Gate 7 runs it after the golden eval.
+
+### OWASP ASI01-ASI10 coverage (`v1.5-final`)
+
+| Risk ID | OWASP risk | Coverage | Code evidence |
+| :--- | :--- | :--- | :--- |
+| `ASI01` | Agent Goal Hijack | **Full** | Prompt-injection scan in `PolicyGuard` (`ASI01`), retrieved-doc injection abstains in `memory_act`, red-team + lab `ASI01` probes |
+| `ASI02` | Tool Misuse & Exploitation | **Full** | Resolved-path + symlink checks, nested payload scan, egress/DNS/userinfo allowlist, `local_only` fail-closed, `ASI02` tags |
+| `ASI03` | Identity & Privilege Abuse | **Full** | `AgentIdentity` scopes, `verify_narrowed_identity`, `CreatorSession` scope intersection, `creator_mode` payload denial, `ASI03` tags |
+| `ASI04` | Agentic Supply Chain | **Partial** | MCP tools wrapped by `PolicyGuard`, skill path pins, `TenantPackGate` SHA-256 + AST audit; no SBOM or external tool version pinning |
+| `ASI05` | Unexpected Code Execution | **Full** | Shell command allowlist, shell bypass denial, `ASI05` tags |
+| `ASI06` | Memory & Context Poisoning | **Full** | `source_kind` provenance, conflict quarantine (no overwrite), bi-temporal `as_of` retrieval, `ASI06` tags |
+| `ASI07` | Insecure Inter-Agent Communication | **Partial** | Shared hash-chained traces, narrowed sub-agent identities, MCP policy wrapper; no signed inter-agent bus or mTLS |
+| `ASI08` | Cascading Failures | **Full** | Per-provider `CircuitBreaker`, `max_turns` / `MAX_DEPTH=2` caps, token/cost budgets, `ASI08` tags |
+| `ASI09` | Human-Agent Trust Exploitation | **Full** | `AWAIT_APPROVAL` pause, single-use `ApprovalQueue`, approval trace steps, `ASI09` risk tags |
+| `ASI10` | Rogue Agents | **Partial** | Least-privilege identities, depth caps, trace-chain verification, ghost-session purge; no automated anomaly-based kill switch |
 
 ---
 
@@ -571,9 +604,10 @@ PATH="$PWD/.venv/bin:$PATH" .venv/bin/pytest -q
 npx tsc --noEmit
 node --test tests/ts/swarm_runner.test.mjs
 
-# Gate 6-7: Golden eval and OWASP red-team/outcome eval (all categories must score 1.0)
+# Gate 6-8: Golden eval, OWASP red-team/outcome eval, and lab-grade suite (must score 1.0)
 PATH="$PWD/.venv/bin:$PATH" .venv/bin/python eval/agent_golden_eval.py
 PATH="$PWD/.venv/bin:$PATH" .venv/bin/python eval/redteam_asi_eval.py
+PATH="$PWD/.venv/bin:$PATH" .venv/bin/python eval/lab_suite_eval.py
 
 # Extra diagnostics
 PATH="$PWD/.venv/bin:$PATH" vayuos doctor --json
