@@ -14,6 +14,7 @@ Its central design thesis is simple: **language models should propose actions in
 - [Phase 7: OWASP Agentic Security, Provenance & Benchmarks](#phase-7-owasp-agentic-security-provenance--benchmarks)
 - [Phase 8: Multi-Provider Router, Free-Tier Failover, Token Saver & Data-Tier Guardrails](#phase-8-multi-provider-router-free-tier-failover-token-saver--data-tier-guardrails)
 - [Phase 9: Lab-Grade Eval Suite & OWASP ASI01-ASI10 Coverage](#phase-9-lab-grade-eval-suite--owasp-asi01-asi10-coverage)
+- [Anti-Drift Architecture (`DriftGuard`)](#anti-drift-architecture-driftguard)
 - [Verified vs. Optional Matrix](#verified-vs-optional-matrix)
 - [Standards & Ecosystem Comparison](#standards--ecosystem-comparison)
 1. [First-Principles Design Philosophy](#first-principles-design-philosophy)
@@ -354,6 +355,23 @@ PATH="$PWD/.venv/bin:$PATH" python eval/benchmark_diff.py --dataset data/bfcl_sl
 Use `--provider groq`, `openrouter`, `cerebras`, `nvidia_nim`, `gemini`, or `paid_endpoint` with the matching key env var for cloud runs. The local `ollama` provider reads `VAYUOS_LOCAL_BASE_URL` and `VAYUOS_LOCAL_MODEL` (defaults `http://127.0.0.1:11434/v1` and `deepseek-r1:7b`). `--mode both` is the default; `--mode baseline` or `--mode vayuos` runs one side.
 
 `tests/fixtures/benchmark_diff_schema_fixture.jsonl` is a 6-row **unit-test fixture only** (clearly labeled in `tests/fixtures/README.md`); it is not a benchmark result and must not be cited as one. The runner reports string-match metrics for A/B engineering comparisons; use each dataset's official evaluation script for official leaderboard scores.
+
+---
+
+## Anti-Drift Architecture (`DriftGuard`)
+
+`runtime/drift_guard.py` enforces goal, role, and loop discipline in typed Python instead of prompt reminders. `MultiAgentOrchestrator` wires every guard into the goal loop and records the result on each trace step.
+
+| Guard | Deterministic behavior |
+| :--- | :--- |
+| **Boolean milestones (`MilestoneTracker`)** | Required steps map to explicit `completed_steps: dict[str, bool]` flags stored in checkpoint state. `build_anchor_block(goal, milestones, role_scope)` produces a concise pinned block re-injected as context metadata on every turn and stored on `TraceStep.drift_anchor`, so verbose tool output cannot evict the goal. |
+| **Pre-exit contract (`validate_exit`)** | Rejects `status="goal_achieved"` when any milestone flag is false or lacks successful `TraceStore` evidence; returns `DriftVerdict(drift_type="goal_drift", risk_id="ASI01", action="stop")`. The orchestrator stops with `status="drift_stopped"`. |
+| **Role boundaries (`validate_handoff`)** | Validates compact `HandoffContract(role, commitment, requested_scopes, target_tools)` before delegation. Rejects scope escalation, tools outside the contract, role redefinition, and overlapping tool ownership with `drift_type="role_drift"`, `risk_id="ASI03"`. |
+| **Spinning detector (`check_progress`)** | Tracks stalled turns, repeated identical tool calls (plugin name + canonical JSON args SHA-256), and tokens-without-progress. Defaults `max_stalled_turns=3`, `max_duplicate_calls=2`; trips emit `drift_type="behavioral_drift"`, `action="rollback"`, `risk_id="ASI08"`. |
+| **Checkpoint rollback** | On rollback the orchestrator restores the latest clean `CheckpointStore` snapshot (baseline or last milestone-progress checkpoint), resets stall counters and error outputs, re-pins the original `GoalSpec`, and retries once (`max_rollbacks=1`). A second stall exits with `status="drift_stopped"` and no infinite loop. |
+| **Rolling metrics (`compute_stability_metrics`)** | Computes `verification_skip_rate`, `duplicate_call_rate`, `tokens_per_milestone`, and bounded `stability_score` in `[0.0, 1.0]` across recent trace steps. |
+
+`TraceStep` persists `drift_type`, `drift_action`, `stability_score`, `drift_anchor`, and `milestones`; `OtelExporter` mirrors them as `vayu.drift.type`, `vayu.drift.action`, `vayu.drift.stability_score`, and `vayu.drift.milestones`. The default orchestrator checkpoint store is in-memory; Ghost Mode traces and checkpoints stay memory-only with zero disk writes. Tests: `tests/wave4/test_drift_guard.py`. Release tag: `v1.6-rc1`.
 
 ---
 

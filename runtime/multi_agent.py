@@ -8,6 +8,15 @@ from uuid import uuid4
 
 from pydantic import BaseModel, Field, field_validator
 
+from runtime.checkpoint_store import CheckpointStore
+from runtime.drift_guard import (
+    DriftAction,
+    DriftGuard,
+    DriftType,
+    HandoffContract,
+    MilestoneTracker,
+    build_anchor_block,
+)
 from runtime.identity import AgentIdentity
 from runtime.plugin_registry import PluginExecution, PluginRegistry
 from runtime.policy_guard import ExecutionMode, PolicyGuard
@@ -22,6 +31,7 @@ OrchestrationStatus = Literal[
     "denied",
     "awaiting_approval",
     "budget_exceeded",
+    "drift_stopped",
     "error",
 ]
 
@@ -43,6 +53,7 @@ class SubAgentSpec(BaseModel):
     approval_granted: bool = False
     token_usage: TokenUsage = Field(default_factory=TokenUsage)
     cost_usd: float = Field(default=0.0, ge=0.0)
+    handoff: HandoffContract | None = None
 
 
 class GoalSpec(BaseModel):
@@ -75,6 +86,12 @@ class OrchestrationResult(BaseModel):
     depth: int = 0
     executions: list[PluginExecution] = Field(default_factory=list)
     steps: list[TraceStep] = Field(default_factory=list)
+    drift_type: DriftType | None = None
+    drift_action: DriftAction | None = None
+    stability_score: float | None = None
+    milestones: dict[str, bool] = Field(default_factory=dict)
+    rollback_count: int = Field(default=0, ge=0)
+    rollback_checkpoint_id: str | None = None
 
 
 def verify_narrowed_identity(parent: AgentIdentity, child: AgentIdentity) -> None:
@@ -160,13 +177,25 @@ class MultiAgentOrchestrator:
         trace_store: TraceStore,
         policy_guard: PolicyGuard,
         max_depth: int = MAX_DEPTH,
+        checkpoint_store: CheckpointStore | None = None,
+        max_rollbacks: int = 1,
+        max_stalled_turns: int = 3,
+        max_duplicate_calls: int = 2,
     ) -> None:
         if not 0 <= max_depth <= MAX_DEPTH:
             raise ValueError(f"max_depth must be in [0, {MAX_DEPTH}], got {max_depth}")
+        if max_rollbacks < 0:
+            raise ValueError("max_rollbacks must be >= 0")
         self.registry = registry
         self.trace_store = trace_store
         self.policy_guard = policy_guard
         self.max_depth = max_depth
+        self.checkpoint_store = (
+            checkpoint_store if checkpoint_store is not None else CheckpointStore.in_memory()
+        )
+        self.max_rollbacks = max_rollbacks
+        self.max_stalled_turns = max_stalled_turns
+        self.max_duplicate_calls = max_duplicate_calls
 
     def run(
         self,
@@ -181,11 +210,27 @@ class MultiAgentOrchestrator:
         tid = trace_id or uuid4().hex
         executions: list[PluginExecution] = []
         outputs: dict[str, Any] = {}
+        guard = DriftGuard(
+            tracker=MilestoneTracker.from_criteria(goal.success_criteria),
+            max_rollbacks=self.max_rollbacks,
+            max_stalled_turns=self.max_stalled_turns,
+            max_duplicate_calls=self.max_duplicate_calls,
+        )
+        pending_drift_type: DriftType | None = None
+        pending_drift_action: DriftAction | None = None
+        rollback_count = 0
+        rollback_checkpoint_id: str | None = None
+
+        def _stability() -> float:
+            return guard.compute_stability_metrics(self.trace_store.steps(tid)).stability_score
 
         def _result(
             status: OrchestrationStatus,
             reason: str | None = None,
             risk_id: str | None = None,
+            *,
+            drift_type: DriftType | None = None,
+            drift_action: DriftAction | None = None,
         ) -> OrchestrationResult:
             return OrchestrationResult(
                 goal=goal.goal,
@@ -197,6 +242,12 @@ class MultiAgentOrchestrator:
                 depth=depth,
                 executions=list(executions),
                 steps=[execution.step for execution in executions],
+                drift_type=drift_type,
+                drift_action=drift_action,
+                stability_score=_stability(),
+                milestones=dict(guard.tracker.completed_steps),
+                rollback_count=rollback_count,
+                rollback_checkpoint_id=rollback_checkpoint_id,
             )
 
         if depth > self.max_depth:
@@ -221,8 +272,57 @@ class MultiAgentOrchestrator:
         for spec in active:
             verify_narrowed_identity(parent, spec.identity)
 
+        self.checkpoint_store.record(
+            thread_id=tid,
+            step_index=0,
+            stage_name="drift_baseline",
+            state={
+                "goal": goal.goal,
+                "milestones": guard.tracker.snapshot(),
+                "outputs": dict(outputs),
+                "turn": 0,
+                "trace_id": tid,
+            },
+        )
+        contracts: list[HandoffContract] = []
+
         for index in range(goal.max_turns):
             spec = active[index % len(active)]
+            contract = spec.handoff or HandoffContract(
+                role=spec.name,
+                commitment=spec.plugin_name,
+                requested_scopes=list(spec.identity.scopes),
+                target_tools=[spec.plugin_name],
+            )
+            handoff_verdict = guard.validate_handoff(
+                contract,
+                parent=parent,
+                executing_tool=spec.plugin_name,
+                previous_contracts=contracts,
+            )
+            if not handoff_verdict.allowed:
+                return _result(
+                    "denied",
+                    handoff_verdict.reason,
+                    risk_id=handoff_verdict.risk_id,
+                    drift_type=handoff_verdict.drift_type,
+                    drift_action="stop",
+                )
+            contracts.append(contract)
+            role_scope = (
+                f"sub_agent={spec.name}; scopes={','.join(spec.identity.scopes)}; "
+                f"tool={spec.plugin_name}"
+            )
+            anchor = build_anchor_block(goal.goal, guard.tracker, role_scope)
+            drift_meta: dict[str, Any] = {
+                "drift_anchor": anchor,
+                "milestones": dict(guard.tracker.completed_steps),
+                "stability_score": _stability(),
+                "drift_type": pending_drift_type,
+                "drift_action": pending_drift_action,
+            }
+            pending_drift_type = None
+            pending_drift_action = None
             execution = self.registry.execute(
                 spec.plugin_name,
                 spec.payload,
@@ -236,6 +336,8 @@ class MultiAgentOrchestrator:
                 tenant_id=parent.tenant_id,
                 identity=spec.identity,
                 execution_mode=goal.execution_mode,
+                context_metadata={"drift_anchor": anchor, "role_scope": role_scope},
+                drift_meta=drift_meta,
             )
             executions.append(execution)
             if execution.status != "ok":
@@ -261,7 +363,65 @@ class MultiAgentOrchestrator:
             outputs.update(
                 {f"{spec.name}.{key}": value for key, value in step_output.items()}
             )
+            newly_completed = guard.tracker.update_from_outputs(outputs)
+            progress_verdict = guard.check_progress(
+                execution.step, newly_completed=newly_completed
+            )
+            if progress_verdict.action == "rollback":
+                if guard.rollbacks < guard.max_rollbacks:
+                    checkpoint = self.checkpoint_store.latest(tid)
+                    restored_state = dict(checkpoint.state) if checkpoint is not None else {}
+                    raw_milestones = restored_state.get("milestones")
+                    restored_tracker = (
+                        MilestoneTracker.from_snapshot(raw_milestones)
+                        if isinstance(raw_milestones, Mapping)
+                        else MilestoneTracker.from_snapshot(guard.tracker.snapshot())
+                    )
+                    raw_outputs = restored_state.get("outputs")
+                    outputs = dict(raw_outputs) if isinstance(raw_outputs, Mapping) else {}
+                    guard.begin_rollback(milestones=restored_tracker)
+                    rollback_count = guard.rollbacks
+                    rollback_checkpoint_id = (
+                        checkpoint.checkpoint_id if checkpoint is not None else None
+                    )
+                    pending_drift_type = progress_verdict.drift_type
+                    pending_drift_action = progress_verdict.action
+                    continue
+                return _result(
+                    "drift_stopped",
+                    progress_verdict.reason,
+                    risk_id=progress_verdict.risk_id,
+                    drift_type=progress_verdict.drift_type,
+                    drift_action="stop",
+                )
+            if newly_completed:
+                self.checkpoint_store.record(
+                    thread_id=tid,
+                    step_index=len(executions),
+                    stage_name="drift_progress",
+                    state={
+                        "goal": goal.goal,
+                        "milestones": guard.tracker.snapshot(),
+                        "outputs": dict(outputs),
+                        "turn": index + 1,
+                        "trace_id": tid,
+                    },
+                )
             if _criteria_met(goal.success_criteria, outputs):
+                exit_verdict = guard.validate_exit(
+                    status="goal_achieved",
+                    goal=goal.goal,
+                    trace_store=self.trace_store,
+                    trace_id=tid,
+                )
+                if not exit_verdict.allowed:
+                    return _result(
+                        "drift_stopped",
+                        exit_verdict.reason,
+                        risk_id=exit_verdict.risk_id,
+                        drift_type=exit_verdict.drift_type,
+                        drift_action=exit_verdict.action,
+                    )
                 return _result("goal_achieved")
         return _result(
             "budget_exceeded",

@@ -218,6 +218,16 @@ def span_from_trace_step(step: TraceStep, *, service_name: str = "vayuos") -> Ot
             raw_attributes["vayu.router.data_tier"] = step.data_tier
         raw_attributes["vayu.router.fallback_used"] = step.fallback_used
         raw_attributes["vayu.router.tokens_saved"] = step.tokens_saved
+    if step.drift_type:
+        raw_attributes["vayu.drift.type"] = step.drift_type
+    if step.drift_action:
+        raw_attributes["vayu.drift.action"] = step.drift_action
+    if step.stability_score is not None:
+        raw_attributes["vayu.drift.stability_score"] = step.stability_score
+    if step.milestones:
+        raw_attributes["vayu.drift.milestones"] = ",".join(
+            f"{name}={str(done).lower()}" for name, done in sorted(step.milestones.items())
+        )
     if step.error:
         raw_attributes["vayu.error"] = step.error[:300]
 

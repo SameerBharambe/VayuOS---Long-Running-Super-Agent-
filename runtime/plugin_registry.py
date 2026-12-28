@@ -296,6 +296,7 @@ class PluginRegistry:
         timeout_seconds: float | None = None,
         execution_mode: ExecutionMode | None = None,
         router_meta: Mapping[str, Any] | None = None,
+        drift_meta: Mapping[str, Any] | None = None,
     ) -> PluginExecution:
         """Check enablement, budgets, breaker, and policy, then execute and trace."""
         entry = _require_entry(self._entries, plugin_name)
@@ -331,6 +332,14 @@ class PluginRegistry:
             duration_ms = round((time.perf_counter() - start) * 1000.0, 3)
             meta = dict(router_meta or {})
             saver_stats = meta.get("token_saver_stats")
+            drift = dict(drift_meta or {})
+            raw_milestones = drift.get("milestones")
+            drift_milestones = (
+                {str(key): bool(value) for key, value in raw_milestones.items()}
+                if isinstance(raw_milestones, Mapping)
+                else {}
+            )
+            raw_stability = drift.get("stability_score")
             step = TraceStep(
                 trace_id=tid,
                 turn=turn,
@@ -362,6 +371,15 @@ class PluginRegistry:
                     if isinstance(saver_stats, Mapping)
                     else None
                 ),
+                drift_type=drift.get("drift_type"),
+                drift_action=drift.get("drift_action"),
+                stability_score=(
+                    float(raw_stability) if raw_stability is not None else None
+                ),
+                drift_anchor=(
+                    str(drift["drift_anchor"]) if drift.get("drift_anchor") else None
+                ),
+                milestones=drift_milestones,
             )
             trace_store.append(step)
             return PluginExecution(

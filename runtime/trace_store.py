@@ -109,6 +109,11 @@ class TraceStep(BaseModel):
     fallback_used: bool = False
     tokens_saved: int = Field(default=0, ge=0)
     token_saver_stats: dict[str, Any] | None = None
+    drift_type: Literal["goal_drift", "role_drift", "behavioral_drift"] | None = None
+    drift_action: Literal["allow", "re_anchor", "rollback", "stop"] | None = None
+    stability_score: float | None = Field(default=None, ge=0.0, le=1.0)
+    drift_anchor: str | None = None
+    milestones: dict[str, bool] = Field(default_factory=dict)
     prev_hash: str | None = None
     entry_hash: str | None = None
     signature: str | None = None
