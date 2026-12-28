@@ -295,6 +295,7 @@ class PluginRegistry:
         context_metadata: Mapping[str, Any] | None = None,
         timeout_seconds: float | None = None,
         execution_mode: ExecutionMode | None = None,
+        router_meta: Mapping[str, Any] | None = None,
     ) -> PluginExecution:
         """Check enablement, budgets, breaker, and policy, then execute and trace."""
         entry = _require_entry(self._entries, plugin_name)
@@ -328,6 +329,8 @@ class PluginRegistry:
             risk_id: str | None = None,
         ) -> PluginExecution:
             duration_ms = round((time.perf_counter() - start) * 1000.0, 3)
+            meta = dict(router_meta or {})
+            saver_stats = meta.get("token_saver_stats")
             step = TraceStep(
                 trace_id=tid,
                 turn=turn,
@@ -349,6 +352,16 @@ class PluginRegistry:
                 mcp=mcp_context,
                 execution_mode=mode,
                 risk_id=risk_id,
+                provider_id=str(meta["provider_id"]) if meta.get("provider_id") else None,
+                tier=str(meta["tier"]) if meta.get("tier") else None,
+                data_tier=str(meta["data_tier"]) if meta.get("data_tier") else None,
+                fallback_used=bool(meta.get("fallback_used", False)),
+                tokens_saved=int(meta.get("tokens_saved", 0) or 0),
+                token_saver_stats=(
+                    redact_dict(saver_stats)
+                    if isinstance(saver_stats, Mapping)
+                    else None
+                ),
             )
             trace_store.append(step)
             return PluginExecution(

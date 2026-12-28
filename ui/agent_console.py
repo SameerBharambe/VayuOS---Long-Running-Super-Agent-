@@ -62,6 +62,12 @@ class TraceStepView(BaseModel):
     mcp: dict[str, Any] | None = None
     execution_mode: str = "APPROVE"
     risk_id: str | None = None
+    provider_id: str | None = None
+    tier: str | None = None
+    data_tier: str | None = None
+    fallback_used: bool = False
+    tokens_saved: int = 0
+    token_saver_stats: dict[str, Any] | None = None
     prev_hash: str | None = None
     entry_hash: str | None = None
     signature: str | None = None
@@ -133,6 +139,8 @@ class AgentConsoleState:
         ghost_mode: bool = False,
         execution_mode: ExecutionMode | None = None,
         skills_dir: str | Path | None = None,
+        allow_logged_free_tier: bool = False,
+        token_saver: bool = True,
     ) -> None:
         self.approval_queue = approval_queue if approval_queue is not None else ApprovalQueue()
         self.trace_store = trace_store if trace_store is not None else TraceStore()
@@ -193,6 +201,8 @@ class AgentConsoleState:
             self.local_only = env_flag not in {"0", "false", "no"}
         else:
             self.local_only = local_only
+        self.allow_logged_free_tier = bool(allow_logged_free_tier)
+        self.token_saver = bool(token_saver)
         self.ghost_mode = False
         if ghost_mode:
             self.set_ghost_mode(True)
@@ -203,6 +213,21 @@ class AgentConsoleState:
             raise ValueError(f"Invalid execution mode {mode!r}")
         self.execution_mode = mode
         self.policy_guard.execution_mode = mode
+
+    def set_router_settings(
+        self,
+        *,
+        local_only: bool | None = None,
+        allow_logged_free_tier: bool | None = None,
+        token_saver: bool | None = None,
+    ) -> None:
+        """Update the console router toggles without restarting the state object."""
+        if local_only is not None:
+            self.local_only = bool(local_only)
+        if allow_logged_free_tier is not None:
+            self.allow_logged_free_tier = bool(allow_logged_free_tier)
+        if token_saver is not None:
+            self.token_saver = bool(token_saver)
 
     def set_ghost_mode(self, enabled: bool) -> None:
         """Toggle zero-disk Ghost Mode; OTel outbound export is skipped unless opted in."""
@@ -442,6 +467,8 @@ class AgentConsoleState:
         cloud = description["cloud_fallback"]
         return {
             "local_only": self.local_only,
+            "allow_logged_free_tier": self.allow_logged_free_tier,
+            "token_saver": self.token_saver,
             "active_provider": (
                 {"name": active_local["name"], "model": active_local["model"], "is_local": True}
                 if active_local is not None
@@ -450,6 +477,9 @@ class AgentConsoleState:
             "local_providers": description["local_providers"],
             "cloud_fallback_configured": cloud is not None,
             "cloud_fallback": cloud,
+            "providers": description.get("providers", []),
+            "tiers": description.get("tiers", {}),
+            "token_saver_stats": description.get("token_saver", {}),
             "latest_trace_id": latest_trace_id,
             "budget": {
                 "used_tokens": used_tokens,
@@ -524,6 +554,12 @@ def _step_view(step: TraceStep) -> TraceStepView:
         mcp=step.mcp.model_dump(mode="json") if step.mcp is not None else None,
         execution_mode=step.execution_mode,
         risk_id=step.risk_id,
+        provider_id=step.provider_id,
+        tier=step.tier,
+        data_tier=step.data_tier,
+        fallback_used=step.fallback_used,
+        tokens_saved=step.tokens_saved,
+        token_saver_stats=step.token_saver_stats,
         prev_hash=step.prev_hash,
         entry_hash=step.entry_hash,
         signature=step.signature,
@@ -551,11 +587,13 @@ class ApprovalDecisionRequest(BaseModel):
 
 
 class LocalOnlyToggleRequest(BaseModel):
-    """Update the console local_only privacy indicator."""
+    """Update one or more console router toggles (local_only, logged tier, token saver)."""
 
     model_config = ConfigDict(extra="forbid")
 
-    local_only: bool
+    local_only: bool | None = None
+    allow_logged_free_tier: bool | None = None
+    token_saver: bool | None = None
 
 
 class ExecutionModeRequest(BaseModel):
@@ -644,7 +682,11 @@ def create_agent_console_router(state: AgentConsoleState | None = None) -> APIRo
 
     @router.post("/router/local-only")
     async def toggle_local_only(payload: LocalOnlyToggleRequest) -> dict[str, Any]:
-        console_state.local_only = payload.local_only
+        console_state.set_router_settings(
+            local_only=payload.local_only,
+            allow_logged_free_tier=payload.allow_logged_free_tier,
+            token_saver=payload.token_saver,
+        )
         return console_state.router_view()
 
     @router.post("/demo/run")

@@ -91,6 +91,10 @@ class OpenAIChatCompletionRequest(BaseModel):
     max_tokens: int = Field(default=512, ge=1)
     stream: bool = False
     local_only: bool | None = None
+    tier: Literal["heavy", "balanced", "fast"] = "balanced"
+    allow_logged_free_tier: bool = False
+    token_saver: bool = True
+    confidential: bool = False
 
 
 class OpenAIUsage(BaseModel):
@@ -118,6 +122,11 @@ class ServingMetadata(BaseModel):
     request_local_only: bool
     cost_usd: float
     trace_id: str | None = None
+    provider_id: str | None = None
+    tier: str | None = None
+    data_tier: str | None = None
+    tokens_saved: int = 0
+    token_saver_stats: dict[str, Any] | None = None
 
 
 class OpenAIChatCompletionResponse(BaseModel):
@@ -164,6 +173,12 @@ def _record_serving_step(
     request_local_only: bool,
     duration_ms: float,
     otel_exporter: OtelExporter | None = None,
+    provider_id: str | None = None,
+    tier: str | None = None,
+    data_tier: str | None = None,
+    fallback_used: bool = False,
+    tokens_saved: int = 0,
+    token_saver_stats: dict[str, Any] | None = None,
 ) -> None:
     if trace_store is None:
         return
@@ -193,6 +208,12 @@ def _record_serving_step(
         status=step_status,
         error=redact_secrets(error) if error else None,
         agent=identity,
+        provider_id=provider_id,
+        tier=tier,
+        data_tier=data_tier,
+        fallback_used=fallback_used,
+        tokens_saved=tokens_saved,
+        token_saver_stats=token_saver_stats,
     )
     try:
         trace_store.append(step)
@@ -259,6 +280,10 @@ def create_local_serving_router(
                     temperature=payload.temperature,
                     max_tokens=payload.max_tokens,
                     local_only=local_only,
+                    tier=payload.tier,
+                    allow_logged_free_tier=payload.allow_logged_free_tier,
+                    token_saver=payload.token_saver,
+                    confidential=payload.confidential,
                 ),
                 identity=serving_identity,
             )
@@ -328,6 +353,12 @@ def create_local_serving_router(
             request_local_only=local_only,
             duration_ms=_elapsed_ms(),
             otel_exporter=otel_exporter,
+            provider_id=response.provider_id or response.provider,
+            tier=response.tier,
+            data_tier=response.data_tier,
+            fallback_used=response.fallback_used,
+            tokens_saved=response.tokens_saved,
+            token_saver_stats=response.token_saver_stats,
         )
         usage = response.token_usage
         metadata: dict[str, Any] = {
@@ -337,6 +368,11 @@ def create_local_serving_router(
             "request_local_only": response.request_local_only,
             "cost_usd": response.cost_usd,
             "trace_id": trace_id,
+            "provider_id": response.provider_id or response.provider,
+            "tier": response.tier,
+            "data_tier": response.data_tier,
+            "tokens_saved": response.tokens_saved,
+            "token_saver_stats": response.token_saver_stats,
         }
         return OpenAIChatCompletionResponse(
             id=f"chatcmpl-{uuid.uuid4().hex[:16]}",

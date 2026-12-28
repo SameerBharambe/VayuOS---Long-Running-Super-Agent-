@@ -156,6 +156,27 @@
         </div>
       </div>
 
+      <section class="panel provider-pool-panel" aria-labelledby="provider-pool-heading">
+        <div class="panel-head">
+          <div>
+            <p class="eyebrow">MULTI-PROVIDER ROUTER &amp; DATA TIERS</p>
+            <h3 id="provider-pool-heading" class="panel-subtitle">Provider Pool &amp; Quota</h3>
+          </div>
+          <div class="provider-toggle-row" role="group" aria-label="Router data-tier and token saver toggles">
+            <button type="button" id="agent-toggle-logged-tier" class="cmd-btn" aria-pressed="false">Logged free tier: OFF</button>
+            <button type="button" id="agent-toggle-token-saver" class="cmd-btn" aria-pressed="true">Token saver: ON</button>
+            <span class="mono-pill" id="agent-token-saver-summary">token saver: 0 chars saved</span>
+          </div>
+        </div>
+        <div id="provider-pool-grid" class="provider-pool-grid" aria-live="polite">
+          <p class="console-empty">Loading provider pool...</p>
+        </div>
+        <div class="provider-tier-section">
+          <p class="trace-detail-label">ACTIVE MODEL TIER MAPPING</p>
+          <div id="provider-tier-list" class="provider-tier-list" aria-live="polite"></div>
+        </div>
+      </section>
+
       <div class="agent-grid">
         <section class="panel trace-inspector-panel" aria-labelledby="trace-inspector-heading">
           <div class="panel-head">

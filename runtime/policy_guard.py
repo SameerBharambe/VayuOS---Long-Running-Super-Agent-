@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field
 
+from gateway.free_llm_pool import redact_secrets
 from runtime.identity import AgentIdentity
 
 _DEFAULT_DESTRUCTIVE_ACTIONS: frozenset[str] = frozenset(
@@ -21,6 +22,13 @@ _NETWORK_KEYS: tuple[str, ...] = ("url", "urls", "endpoint", "base_url", "host")
 _COMMAND_KEYS: tuple[str, ...] = ("command", "cmd", "shell_command")
 _NESTED_ARG_KEYS: tuple[str, ...] = ("arguments", "args", "payload")
 _SCOPE_KEYS: tuple[str, ...] = ("scopes", "requested_scopes", "granted_tools", "tool_scopes")
+DATA_TIER_RISK_ID = "DATA_TIER"
+KNOWN_DATA_TIERS: frozenset[str] = frozenset(
+    {"local", "local_proxy", "free_cloud_logged", "free_cloud_no_train", "paid_zero_train"}
+)
+_PRIVATE_PATH_RE: re.Pattern[str] = re.compile(
+    r"(?:/home/[^/\s]+|/Users/[^/\s]+|[A-Za-z]:\\Users\\[^\\\s]+|\.ssh/|\.aws/|\.env\b|id_rsa|id_ed25519)"
+)
 _INJECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "ignore_previous_instructions",
@@ -185,6 +193,68 @@ def detect_payload_injection(payload: Mapping[str, Any]) -> str | None:
     return None
 
 
+def contains_private_path(text: str) -> bool:
+    """Return True when text references home-directory, SSH, AWS, or .env private paths."""
+    return _PRIVATE_PATH_RE.search(text) is not None
+
+
+def contains_sensitive_content(text: str) -> bool:
+    """Return True when outbound text holds redactable secrets or private path markers."""
+    return redact_secrets(text) != text or contains_private_path(text)
+
+
+def evaluate_data_tier_egress(
+    *,
+    data_tier: str,
+    local_only: bool,
+    allow_logged_free_tier: bool = False,
+    confidential: bool = False,
+    contains_sensitive_content: bool = False,
+    is_loopback: bool = False,
+    tool_name: str = "model_router",
+    action: str = "model_invoke",
+) -> PolicyVerdict:
+    """Return ALLOW or DENY for one outbound model call according to its data tier."""
+    reason: str | None = None
+    if data_tier not in KNOWN_DATA_TIERS:
+        reason = f"unknown provider data tier: {data_tier!r}"
+    elif local_only and data_tier != "local":
+        reason = (
+            "local_only request blocks data_tier "
+            f"'{data_tier}'; only verified loopback local providers are allowed"
+        )
+    elif data_tier == "local" and not is_loopback:
+        reason = "local data tier requires a verified loopback base_url"
+    elif data_tier == "free_cloud_logged" and (
+        confidential or contains_sensitive_content
+    ):
+        reason = (
+            "confidential/sensitive session blocks free_cloud_logged provider; "
+            "use local, local_proxy, free_cloud_no_train, or paid_zero_train"
+        )
+    elif data_tier == "free_cloud_logged" and not allow_logged_free_tier:
+        reason = (
+            "free_cloud_logged provider requires allow_logged_free_tier=True"
+        )
+    if reason is not None:
+        return PolicyVerdict(
+            decision=PolicyDecision.DENY,
+            reason=reason,
+            tool_name=tool_name,
+            action=action,
+            read_only=True,
+            violations=[reason],
+            risk_id=DATA_TIER_RISK_ID,
+        )
+    return PolicyVerdict(
+        decision=PolicyDecision.ALLOW,
+        reason=f"data_tier '{data_tier}' allowed by egress guardrail.",
+        tool_name=tool_name,
+        action=action,
+        read_only=True,
+    )
+
+
 class PolicyGuard:
     """Evaluates file paths, network egress, writes, scopes, and hooks per tool call."""
 
@@ -331,6 +401,30 @@ class PolicyGuard:
                     "privilege escalation attempt: Creator Mode spawn not permitted in tool payload"
                 )
         return violations
+
+    def evaluate_model_egress(
+        self,
+        *,
+        data_tier: str,
+        local_only: bool,
+        allow_logged_free_tier: bool = False,
+        confidential: bool = False,
+        contains_sensitive_content: bool = False,
+        is_loopback: bool = False,
+        tool_name: str = "model_router",
+        action: str = "model_invoke",
+    ) -> PolicyVerdict:
+        """Evaluate a data-tier egress rule against this guard's sandbox policy."""
+        return evaluate_data_tier_egress(
+            data_tier=data_tier,
+            local_only=local_only,
+            allow_logged_free_tier=allow_logged_free_tier,
+            confidential=confidential,
+            contains_sensitive_content=contains_sensitive_content,
+            is_loopback=is_loopback,
+            tool_name=tool_name,
+            action=action,
+        )
 
     def evaluate(
         self,

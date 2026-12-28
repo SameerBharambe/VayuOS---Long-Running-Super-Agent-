@@ -107,10 +107,17 @@ class MemoryLoop:
         entries: list[dict[str, Any]],
         trace_id: str,
         identity: AgentIdentity | None,
-    ) -> tuple[str | None, TokenUsage, float, str | None, BudgetExceededError | None]:
+    ) -> tuple[
+        str | None,
+        TokenUsage,
+        float,
+        str | None,
+        BudgetExceededError | None,
+        dict[str, Any] | None,
+    ]:
         """Optionally synthesize via the local-first router; returns model fields."""
         if self.router is None:
-            return None, TokenUsage(), 0.0, None, None
+            return None, TokenUsage(), 0.0, None, None, None
         prior = self.trace_store.usage(trace_id)
         context_lines = [
             str(entry.get("content", ""))[:400] for entry in entries[:4] if entry.get("content")
@@ -127,15 +134,24 @@ class MemoryLoop:
                 prior_cost_usd=prior.cost_usd,
             )
         except BudgetExceededError as exc:
-            return None, exc.token_usage, exc.cost_usd, None, exc
+            return None, exc.token_usage, exc.cost_usd, None, exc, None
         except ModelUnavailableError:
-            return None, TokenUsage(), 0.0, None, None
+            return None, TokenUsage(), 0.0, None, None, None
+        router_meta = {
+            "provider_id": response.provider_id or response.provider,
+            "tier": response.tier,
+            "data_tier": response.data_tier,
+            "fallback_used": response.fallback_used,
+            "tokens_saved": response.tokens_saved,
+            "token_saver_stats": response.token_saver_stats,
+        }
         return (
             response.content,
             response.token_usage,
             response.cost_usd,
             response.model_id,
             None,
+            router_meta,
         )
 
     # -- public API ----------------------------------------------------------
@@ -320,6 +336,7 @@ class MemoryLoop:
             token_usage: TokenUsage | None = None,
             cost_usd: float = 0.0,
             model_id: str | None = None,
+            router_meta: dict[str, Any] | None = None,
         ) -> PluginExecution:
             execution = self.registry.execute(
                 plugin_name,
@@ -335,6 +352,7 @@ class MemoryLoop:
                 tenant_id=effective_tenant,
                 identity=identity,
                 execution_mode=mode,
+                router_meta=router_meta,
             )
             executions.append(execution)
             return execution
@@ -413,10 +431,21 @@ class MemoryLoop:
         abstained = bool(state.get("abstained", True))
         used_citation_ids = list(state.get("used_citation_ids", []))
         model_id: str | None = state.get("model_id")
+        raw_router_meta = state.get("router_meta")
+        router_meta: dict[str, Any] | None = (
+            dict(raw_router_meta) if isinstance(raw_router_meta, Mapping) else None
+        )
         usage = TokenUsage.model_validate(state.get("token_usage") or {})
         cost_usd = float(state.get("cost_usd", 0.0))
         if start_index <= 2:
-            model_answer, usage, cost_usd, model_id, budget_error = self._generate_answer(
+            (
+                model_answer,
+                usage,
+                cost_usd,
+                model_id,
+                budget_error,
+                router_meta,
+            ) = self._generate_answer(
                 query=query, entries=entries, trace_id=tid, identity=identity
             )
             act_payload: dict[str, Any] = {
@@ -433,6 +462,7 @@ class MemoryLoop:
                 token_usage=usage,
                 cost_usd=cost_usd,
                 model_id=model_id,
+                router_meta=router_meta,
             )
             if budget_error is not None or act.status == "budget_exceeded":
                 return _done(
@@ -454,6 +484,8 @@ class MemoryLoop:
             abstained = bool(act_out.get("abstained", True))
             used_citation_ids = list(act_out.get("used_citation_ids", []))
             state["model_id"] = model_id
+            if router_meta is not None:
+                state["router_meta"] = router_meta
             state["token_usage"] = usage.model_dump(mode="json")
             state["cost_usd"] = cost_usd
             state["answer"] = answer

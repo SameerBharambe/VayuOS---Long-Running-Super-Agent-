@@ -7,6 +7,13 @@ export type PolicyDecisionLabel = "ALLOW" | "DENY" | "AWAIT_APPROVAL";
 export type ExecutionModeLabel = "PLAN" | "APPROVE" | "AUTO";
 export type SignatureAlgorithmLabel = "ed25519" | "hmac-sha256";
 export type BreakerStateLabel = "CLOSED" | "OPEN" | "HALF_OPEN";
+export type DataTierLabel =
+  | "local"
+  | "local_proxy"
+  | "free_cloud_logged"
+  | "free_cloud_no_train"
+  | "paid_zero_train";
+export type ModelTierLabel = "heavy" | "balanced" | "fast";
 export type ApprovalStatusLabel = "PENDING" | "APPROVED" | "DENIED";
 export type TraceStatusLabel =
   | "ok"
@@ -68,6 +75,12 @@ export interface TraceStepView {
   readonly mcp: McpSpanView | null;
   readonly execution_mode: ExecutionModeLabel;
   readonly risk_id: string | null;
+  readonly provider_id: string | null;
+  readonly tier: ModelTierLabel | null;
+  readonly data_tier: DataTierLabel | null;
+  readonly fallback_used: boolean;
+  readonly tokens_saved: number;
+  readonly token_saver_stats: Readonly<Record<string, number>> | null;
   readonly prev_hash: string | null;
   readonly entry_hash: string | null;
   readonly signature: string | null;
@@ -132,14 +145,49 @@ export interface ProviderSummaryView {
   readonly is_local: boolean;
 }
 
+export interface ProviderPoolEntryView {
+  readonly provider_id: string;
+  readonly base_url: string;
+  readonly data_tier: DataTierLabel;
+  readonly models: Readonly<Record<string, string>>;
+  readonly priority: number;
+  readonly configured: boolean;
+  readonly breaker_state: BreakerStateLabel;
+  readonly consecutive_failures: number;
+  readonly retry_in_seconds: number | null;
+  readonly rpm_limit: number;
+  readonly rate_limit_429_count: number;
+  readonly is_loopback: boolean;
+}
+
+export interface TokenSaverSummaryView {
+  readonly requests: number;
+  readonly original_chars: number;
+  readonly compressed_chars: number;
+  readonly saved_chars: number;
+  readonly saved_pct: number;
+  readonly tokens_saved: number;
+}
+
 export interface RouterView {
   readonly local_only: boolean;
+  readonly allow_logged_free_tier: boolean;
+  readonly token_saver: boolean;
   readonly active_provider: ProviderSummaryView | null;
   readonly local_providers: readonly ProviderSummaryView[];
   readonly cloud_fallback_configured: boolean;
   readonly cloud_fallback: ProviderSummaryView | null;
+  readonly providers: readonly ProviderPoolEntryView[];
+  readonly tiers: Readonly<Record<ModelTierLabel, Readonly<Record<string, string>>>>;
+  readonly token_saver_stats: TokenSaverSummaryView;
   readonly latest_trace_id: string | null;
   readonly budget: BudgetMeterView;
+}
+
+export interface RouterSettingsRequest {
+  readonly local_only?: boolean;
+  readonly allow_logged_free_tier?: boolean;
+  readonly token_saver?: boolean;
 }
 
 export interface AgentConsoleSnapshot {
@@ -271,6 +319,7 @@ export const AGENT_CONSOLE_ENDPOINTS = {
     `/agent-console/plugins/${encodeURIComponent(pluginName)}/toggle`,
   approvalDecision: "/agent-console/approvals/decide",
   localOnlyToggle: "/agent-console/router/local-only",
+  routerSettings: "/agent-console/router/local-only",
   demoRun: "/agent-console/demo/run",
   demoApproval: "/agent-console/demo/approval",
   executionMode: "/agent-console/execution-mode",

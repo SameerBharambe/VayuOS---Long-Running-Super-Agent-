@@ -12,6 +12,7 @@ Its central design thesis is simple: **language models should propose actions in
 - [Phase 5: Verifiability, Privacy & Durability](#phase-5-verifiability-privacy--durability)
 - [Phase 6: Skills, Multi-Agent Guardrails & UI Audit](#phase-6-skills-multi-agent-guardrails--ui-audit)
 - [Phase 7: OWASP Agentic Security, Provenance & Benchmarks](#phase-7-owasp-agentic-security-provenance--benchmarks)
+- [Phase 8: Multi-Provider Router, Free-Tier Failover, Token Saver & Data-Tier Guardrails](#phase-8-multi-provider-router-free-tier-failover-token-saver--data-tier-guardrails)
 - [Verified vs. Optional Matrix](#verified-vs-optional-matrix)
 - [Standards & Ecosystem Comparison](#standards--ecosystem-comparison)
 1. [First-Principles Design Philosophy](#first-principles-design-philosophy)
@@ -94,7 +95,10 @@ All Compose services use `network_mode: host` and bind only to `127.0.0.1`. This
 | LocalServerGuard (loopback Host + bearer token) | **Verified (built-in, tested)** | Enabled when `VAYUOS_LOCAL_SERVER_TOKEN` is set |
 | Agent Console (`/admin`) | **Verified by API + markup tests** | Visual browser screenshot not run in CI |
 | Golden eval (25 cases, 5 categories) | **Verified (built-in, tested)** | Gate 6; all categories must score 1.0 |
+| Multi-provider router + data-tier guardrails | **Verified (built-in, tested)** | Ordered failover on 429/5xx/timeout, per-provider breakers, `local_only=true` fail closed, `free_cloud_logged` DENY for confidential/sensitive sessions, pre-egress redaction |
+| RTK-style tool-output token saver | **Verified (built-in, tested)** | Deterministic ANSI strip, blank collapse, `[xN]` dedupe, head/tail trim with `[truncated N lines]`; `token_saver` toggle per request |
 | Ollama / LM Studio local models | **Optional external install** | Start Ollama (`local-llm` profile) and pull a model |
+| FCC / 9Router local proxy bridge | **Optional external install** | Loopback-only bridge set through `VAYUOS_LOCAL_ROUTER_URL`; never used by `local_only=true` |
 | Phoenix / OTLP collector | **Optional external install** | `observability` profile (`PHOENIX_HOST=127.0.0.1`); set `VAYUOS_OTEL_SDK_EXPORT=1` and install `pip install -e ".[otel]"` or build with `VAYUOS_INSTALL_OTEL=1` |
 | Skyvern or Playwright browser backend | **Optional external install** | `pip install -e ".[browser]"` or run Skyvern; clear error when missing |
 | Docker / Docker Compose stack | **Provided; not executed in this VM** | YAML validated; run `docker compose config` and `up` on a Docker host |
@@ -231,6 +235,52 @@ Phase 7 adds OWASP Agentic risk tagging, multi-signal memory provenance, and a d
 | Adversarial red-team probes | OWASP Agentic Top 10 (2026) `ASI01`-`ASI10` style tags | Indirect injection in retrieved doc, nested traversal, scope escalation, egress bypass, poisoning, shell bypass, `local_only` exfiltration | `owasp_asi` **9/9** |
 
 `/admin` Agent Console includes an **Eval & Security Scorecard** panel bound to the real local eval functions and live trace store: golden and red-team pass rates, OWASP risk coverage, and every trace step tagged with `risk_id` (`security_scorecard` in `/agent-console/state`). No mocked or hardcoded scores are used.
+
+---
+
+## Phase 8: Multi-Provider Router, Free-Tier Failover, Token Saver & Data-Tier Guardrails
+
+Phase 8 upgrades `UnifiedModelRouter` into a built-in multi-provider pool with ordered failover, model tiers, data-tier guardrails, and RTK-style tool-output compression. Release tag: `v1.5-rc1`.
+
+### Provider catalog & data tiers (`runtime/model_router.py`)
+
+`ProviderSpec` (with `ProviderConfig` kept as a backward-compatible alias) carries `provider_id`, `base_url`, `api_key_env`, `models` (`heavy` / `balanced` / `fast`), `priority`, `rpm_limit`, `cost_per_1k_input`, `cost_per_1k_output`, and `data_tier`. The built-in catalog reads env vars only; blank keys keep a provider listed as `NO KEY` and never selectable.
+
+| Provider ID | Data tier | Default base URL | Key env (blank = disabled) | Models (heavy / balanced / fast) |
+| :--- | :--- | :--- | :--- | :--- |
+| `ollama` | `local` | `http://127.0.0.1:11434/v1` | none (loopback only) | `VAYUOS_LOCAL_MODEL` (or `VAYUOS_OLLAMA_MODEL_*`) |
+| `lmstudio` | `local` | `http://127.0.0.1:1234/v1` | none; enabled by `VAYUOS_LMSTUDIO_BASE_URL` | `VAYUOS_LMSTUDIO_MODEL_*` |
+| `local_proxy` | `local_proxy` | `http://127.0.0.1:20128/v1` | enabled by `VAYUOS_LOCAL_ROUTER_URL` | `VAYUOS_LOCAL_ROUTER_MODEL_*` |
+| `groq` | `free_cloud_no_train` | `https://api.groq.com/openai/v1` | `GROQ_API_KEY` | `VAYUOS_GROQ_MODEL_*` |
+| `cerebras` | `free_cloud_no_train` | `https://api.cerebras.ai/v1` | `CEREBRAS_API_KEY` | `VAYUOS_CEREBRAS_MODEL_*` |
+| `openrouter` | `free_cloud_no_train` | `https://openrouter.ai/api/v1` | `OPENROUTER_API_KEY` | `VAYUOS_OPENROUTER_MODEL_*` |
+| `nvidia_nim` | `free_cloud_logged` | `https://integrate.api.nvidia.com/v1` | `NVIDIA_API_KEY` or `NVIDIA_NIM_API_KEY` | `VAYUOS_NVIDIA_NIM_MODEL_*` |
+| `gemini` | `free_cloud_logged` | `https://generativelanguage.googleapis.com/v1beta/openai` | `GEMINI_API_KEY` | `VAYUOS_GEMINI_MODEL_*` |
+| `paid_endpoint` (custom) | `paid_zero_train` | `VAYUOS_PAID_BASE_URL` | `VAYUOS_PAID_API_KEY` | `VAYUOS_PAID_MODEL_*` |
+
+### Failover, quota & routing flags
+
+- `route(messages, tier="balanced", local_only=True, allow_logged_free_tier=False, token_saver=True)` and `complete(CompletionRequest(...))` select providers by `priority`, filter by `local_only`, data tier, configured keys, and `AgentIdentity` cost caps.
+- Each provider has its own `CircuitBreaker` plus a rolling 60-second `rpm_limit` window. HTTP `429`, `5xx`, or timeout counts a failure, trips the breaker (cooldown window), and the router tries the next eligible provider. A 429 also increments the provider's `rate_limit_429_count`.
+- `CompletionResponse` reports `provider_id`, `model_id`, `tier`, `data_tier`, `fallback_used`, `tokens_saved`, and `token_saver_stats`. Trace steps and OTel spans carry the same data (`vayu.router.provider_id`, `vayu.router.tier`, `vayu.router.data_tier`, `vayu.router.fallback_used`, `vayu.router.tokens_saved`).
+
+### Data-tier guardrails (`runtime/policy_guard.py` + `runtime/model_router.py`)
+
+1. **`local_only=true` fails closed.** Only `data_tier == "local"` on a verified loopback base URL is allowed. `local_proxy` and every cloud tier are denied with `DATA_TIER` even when all local models fail.
+2. **Confidential / sensitive sessions block logged free tiers.** `confidential=True`, detected secrets, or private path markers (`/home/...`, `.ssh/`, `.env`, etc.) deny `free_cloud_logged` with `PolicyDecision.DENY` and `risk_id="DATA_TIER"`. `free_cloud_logged` also needs `allow_logged_free_tier=True` for non-sensitive prompts.
+3. **Pre-egress secret redaction.** Outbound message content is scrubbed (`api_key=...`, `ghp_...`, `Bearer ...`, provider keys) before any `data_tier != "local"` HTTP call. Local requests keep their original content.
+
+### RTK-style tool-output token saver (`runtime/token_saver.py`)
+
+`compress_tool_output(text, max_chars=4000)` strips ANSI escapes, collapses blank-line runs, deduplicates consecutive identical log lines with `[xN]`, and trims oversized diffs/logs with a head + tail window around `[truncated N lines]`. It returns `(compressed_text, stats)` with `original_chars`, `compressed_chars`, and `saved_pct`. `token_saver=True` is the request default; set `token_saver=False` to bypass cleanly.
+
+### `/admin` Provider Pool & Quota panel
+
+The Agent Console shows one card per provider with `data_tier` (`LOCAL` / `LOCAL PROXY` / `FREE NO-TRAIN` / `FREE LOGGED` / `PAID`), `READY` / `NO KEY`, circuit-breaker state (`CLOSED` / `OPEN` / `HALF_OPEN`), cooldown, 429 count, and rpm limit. It has toggles for `local_only`, `allow_logged_free_tier`, and `token_saver`, plus the active `heavy` / `balanced` / `fast` tier mapping and cumulative characters/tokens saved. All values come from the real router state in `/agent-console/state` (`router.providers`, `router.tiers`, `router.token_saver_stats`).
+
+### Optional FCC / 9Router local bridge
+
+VayuOS can use a local loopback router such as FCC (`fcc-server`) or 9Router as a `local_proxy` provider. Set `VAYUOS_LOCAL_ROUTER_URL` (for example `http://127.0.0.1:20128/v1`), optionally `VAYUOS_LOCAL_ROUTER_API_KEY`, and the tier model names through `VAYUOS_LOCAL_ROUTER_MODEL_HEAVY`, `VAYUOS_LOCAL_ROUTER_MODEL_BALANCED`, and `VAYUOS_LOCAL_ROUTER_MODEL_FAST`. Non-loopback URLs are rejected. VayuOS does not start, install, or ship a proxy, and it never supports hosted third-party proxy services or scraped keys. `local_only=true` still allows only `data_tier="local"` providers, so the proxy is used only when the request sets `local_only=false`.
 
 ---
 

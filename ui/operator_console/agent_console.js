@@ -18,6 +18,11 @@
   const scorecardRedteamDetailEl = document.getElementById("scorecard-redteam-detail");
   const scorecardOwaspListEl = document.getElementById("scorecard-owasp-list");
   const scorecardRiskEventsEl = document.getElementById("scorecard-risk-events");
+  const providerPoolGridEl = document.getElementById("provider-pool-grid");
+  const providerTierListEl = document.getElementById("provider-tier-list");
+  const toggleLoggedTierEl = document.getElementById("agent-toggle-logged-tier");
+  const toggleTokenSaverEl = document.getElementById("agent-toggle-token-saver");
+  const tokenSaverSummaryEl = document.getElementById("agent-token-saver-summary");
   const consoleSectionEl = document.getElementById("agent-console");
   const ghostToggleEl = document.getElementById("agent-ghost-toggle");
   const ghostIndicatorEl = document.getElementById("agent-ghost-indicator");
@@ -113,6 +118,93 @@
     }
     if (costMeter) {
       costMeter.style.width = meterWidth(budget.used_cost_usd || 0, budget.max_cost_usd || 0);
+    }
+  }
+
+  function dataTierLabel(tier) {
+    switch (tier) {
+      case "local":
+        return "LOCAL";
+      case "local_proxy":
+        return "LOCAL PROXY";
+      case "free_cloud_no_train":
+        return "FREE NO-TRAIN";
+      case "free_cloud_logged":
+        return "FREE LOGGED";
+      case "paid_zero_train":
+        return "PAID";
+      default:
+        return String(tier || "unknown").toUpperCase();
+    }
+  }
+
+  function dataTierClass(tier) {
+    if (tier === "local" || tier === "free_cloud_no_train") return "is-allow";
+    if (tier === "local_proxy" || tier === "paid_zero_train") return "is-await";
+    return "is-deny";
+  }
+
+  function renderProviderPool(router) {
+    if (!router) return;
+    const providers = router.providers || [];
+    if (providerPoolGridEl) {
+      providerPoolGridEl.innerHTML = providers.length
+        ? providers
+            .map((provider) => {
+              const models = provider.models || {};
+              const tierModels = ["heavy", "balanced", "fast"]
+                .map((tier) => `${tier} ${models[tier] || "n/a"}`)
+                .join(" · ");
+              const retry = provider.retry_in_seconds;
+              const cooldown = retry === null || retry === undefined ? "0.0s" : `${Number(retry).toFixed(1)}s`;
+              return `
+                <article class="provider-card ${provider.configured ? "" : "is-disabled"}">
+                  <div class="provider-card-head">
+                    <strong class="provider-name">${escapeHtml(provider.provider_id)}</strong>
+                    <span class="policy-badge ${dataTierClass(provider.data_tier)}">${escapeHtml(dataTierLabel(provider.data_tier))}</span>
+                  </div>
+                  <div class="provider-badges">
+                    <span class="policy-badge ${provider.configured ? "is-allow" : "is-await"}">${provider.configured ? "READY" : "NO KEY"}</span>
+                    <span class="policy-badge breaker-badge ${breakerClass(provider.breaker_state)}">BREAKER ${escapeHtml(provider.breaker_state)}</span>
+                  </div>
+                  <p class="mono-mini">${escapeHtml(tierModels)}</p>
+                  <p class="mono-mini">cooldown ${escapeHtml(cooldown)} · 429 count ${escapeHtml(provider.rate_limit_429_count || 0)} · rpm ${provider.rpm_limit ? escapeHtml(provider.rpm_limit) : "unlimited"} · loopback ${provider.is_loopback ? "yes" : "no"}</p>
+                </article>
+              `;
+            })
+            .join("")
+        : '<p class="console-empty">No providers configured.</p>';
+    }
+    if (providerTierListEl) {
+      const tiers = router.tiers || {};
+      providerTierListEl.innerHTML = ["heavy", "balanced", "fast"]
+        .map((tier) => {
+          const mapping = tiers[tier] || {};
+          const parts = Object.keys(mapping).map((pid) => `${pid} / ${mapping[pid]}`);
+          return `
+            <div class="provider-tier-row">
+              <span class="policy-badge is-await">${escapeHtml(tier.toUpperCase())}</span>
+              <span class="mono-mini">${escapeHtml(parts.join(" · ") || "no configured provider")}</span>
+            </div>
+          `;
+        })
+        .join("");
+    }
+    const logged = Boolean(router.allow_logged_free_tier);
+    if (toggleLoggedTierEl) {
+      toggleLoggedTierEl.textContent = `Logged free tier: ${logged ? "ON" : "OFF"}`;
+      toggleLoggedTierEl.setAttribute("aria-pressed", String(logged));
+      toggleLoggedTierEl.classList.toggle("is-active", logged);
+    }
+    const saverOn = router.token_saver !== false;
+    if (toggleTokenSaverEl) {
+      toggleTokenSaverEl.textContent = `Token saver: ${saverOn ? "ON" : "OFF"}`;
+      toggleTokenSaverEl.setAttribute("aria-pressed", String(saverOn));
+      toggleTokenSaverEl.classList.toggle("is-active", saverOn);
+    }
+    if (tokenSaverSummaryEl) {
+      const stats = router.token_saver_stats || {};
+      tokenSaverSummaryEl.textContent = `token saver: ${Number(stats.saved_chars || 0)} chars saved · ~${Number(stats.tokens_saved || 0)} tokens · ${Number(stats.saved_pct || 0).toFixed(1)}%`;
     }
   }
 
@@ -284,6 +376,7 @@
           <span class="mono-mini">${escapeHtml(step.read_only ? "read-only" : "write")}</span>
           <span class="mono-mini">mode ${escapeHtml(step.execution_mode || "APPROVE")}</span>
           <span class="mono-mini">tokens ${escapeHtml((step.token_usage || {}).total_tokens || 0)}</span>
+          ${step.provider_id ? `<span class="mono-mini">provider ${escapeHtml(step.provider_id)} · ${escapeHtml(step.tier || "balanced")} · ${escapeHtml(step.data_tier || "local")}${step.fallback_used ? " · fallback" : ""}${step.tokens_saved ? ` · saved ${escapeHtml(step.tokens_saved)} tok` : ""}</span>` : ""}
           ${citations ? `<span class="mono-mini">citations ${citations}</span>` : ""}
           ${mcpLabel}
         </button>
@@ -483,6 +576,7 @@
   function renderAll() {
     if (!consoleState) return;
     renderRouter(consoleState.router, consoleState.identity);
+    renderProviderPool(consoleState.router);
     renderModeControls();
     renderCheckpoints();
     renderTraces();
@@ -573,6 +667,14 @@
   document.getElementById("agent-toggle-local-only")?.addEventListener("click", () => {
     const next = !(consoleState && consoleState.router && consoleState.router.local_only);
     void postAction("/agent-console/router/local-only", { local_only: next });
+  });
+  toggleLoggedTierEl?.addEventListener("click", () => {
+    const next = !(consoleState && consoleState.router && consoleState.router.allow_logged_free_tier);
+    void postAction("/agent-console/router/local-only", { allow_logged_free_tier: next });
+  });
+  toggleTokenSaverEl?.addEventListener("click", () => {
+    const current = consoleState && consoleState.router ? consoleState.router.token_saver !== false : true;
+    void postAction("/agent-console/router/local-only", { token_saver: !current });
   });
 
   void refreshState();

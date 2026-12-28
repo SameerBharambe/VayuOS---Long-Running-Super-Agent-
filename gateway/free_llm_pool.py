@@ -70,6 +70,8 @@ _SECRET_PATTERNS: Final[tuple[re.Pattern[str], ...]] = (
     re.compile(r"csk-[0-9A-Za-z_\-]{12,}"),
     re.compile(r"hf_[0-9A-Za-z]{12,}"),
     re.compile(r"sk-[0-9A-Za-z_\-]{12,}"),
+    re.compile(r"gh[pousr]_[0-9A-Za-z]{12,}"),
+    re.compile(r"(?i)(?:api[_-]?key|access[_-]?token|secret|password)\s*[:=]\s*[\"']?[A-Za-z0-9._\-]{6,}"),
     re.compile(r"Bearer\s+[A-Za-z0-9._\-]{8,}", re.IGNORECASE),
 )
 

@@ -1184,6 +1184,84 @@ body.is-embedded .console-header {
   background-color: var(--surface-panel);
 }
 
+/* Phase 8: provider pool, data tiers, and token saver */
+.provider-pool-panel {
+  min-width: 0;
+}
+
+.provider-toggle-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.provider-toggle-row .cmd-btn.is-active {
+  border-color: var(--color-teal);
+  color: var(--color-teal);
+}
+
+.provider-pool-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px;
+}
+
+.provider-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--hairline);
+  border-radius: 5px;
+  background-color: var(--color-alabaster);
+}
+
+.provider-card.is-disabled {
+  opacity: 0.65;
+}
+
+.provider-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.provider-name {
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  word-break: break-word;
+}
+
+.provider-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.provider-tier-section {
+  margin-top: 12px;
+}
+
+.provider-tier-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.provider-tier-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
 @media (max-width: 640px) {
   .mode-switch {
     width: 100%;
@@ -1192,5 +1270,9 @@ body.is-embedded .console-header {
 
   .mode-btn {
     flex: 1 1 auto;
+  }
+
+  .provider-pool-grid {
+    grid-template-columns: 1fr;
   }
 }

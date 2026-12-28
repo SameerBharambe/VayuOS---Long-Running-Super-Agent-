@@ -203,6 +203,21 @@ def span_from_trace_step(step: TraceStep, *, service_name: str = "vayuos") -> Ot
             raw_attributes["mcp.server.name"] = step.mcp.server_name
     if step.risk_id:
         raw_attributes["vayu.security.risk_id"] = step.risk_id
+    if (
+        step.provider_id
+        or step.tier
+        or step.data_tier
+        or step.fallback_used
+        or step.tokens_saved
+    ):
+        if step.provider_id:
+            raw_attributes["vayu.router.provider_id"] = step.provider_id
+        if step.tier:
+            raw_attributes["vayu.router.tier"] = step.tier
+        if step.data_tier:
+            raw_attributes["vayu.router.data_tier"] = step.data_tier
+        raw_attributes["vayu.router.fallback_used"] = step.fallback_used
+        raw_attributes["vayu.router.tokens_saved"] = step.tokens_saved
     if step.error:
         raw_attributes["vayu.error"] = step.error[:300]
 

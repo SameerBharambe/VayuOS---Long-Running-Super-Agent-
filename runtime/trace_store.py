@@ -103,6 +103,12 @@ class TraceStep(BaseModel):
     mcp: McpSpanContext | None = None
     execution_mode: ExecutionMode = "APPROVE"
     risk_id: str | None = None
+    provider_id: str | None = None
+    tier: str | None = None
+    data_tier: str | None = None
+    fallback_used: bool = False
+    tokens_saved: int = Field(default=0, ge=0)
+    token_saver_stats: dict[str, Any] | None = None
     prev_hash: str | None = None
     entry_hash: str | None = None
     signature: str | None = None
