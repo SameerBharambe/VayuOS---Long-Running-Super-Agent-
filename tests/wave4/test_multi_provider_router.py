@@ -11,6 +11,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from runtime.model_router import (
@@ -22,6 +24,8 @@ from runtime.model_router import (
 )
 from runtime.policy_guard import PolicyDecision, PolicyGuard, evaluate_data_tier_egress
 from runtime.token_saver import compress_tool_output
+from runtime.trace_store import TraceStore
+from serving.local_openai import create_local_serving_router
 
 
 class _OpenAIMockHandler(BaseHTTPRequestHandler):
@@ -239,7 +243,7 @@ def test_confidential_or_sensitive_session_denies_free_cloud_logged_provider() -
             ]
         )
 
-        with pytest.raises(ModelUnavailableError):
+        with pytest.raises(ModelUnavailableError) as confidential_error:
             router.route(
                 _msgs("quarterly payroll forecast"),
                 local_only=False,
@@ -247,6 +251,8 @@ def test_confidential_or_sensitive_session_denies_free_cloud_logged_provider() -
                 confidential=True,
             )
         assert logged.hits == 0
+        assert confidential_error.value.risk_id == "DATA_TIER"
+        assert len(confidential_error.value.denials) == 1
         assert len(router.last_egress_denials) == 1
         denial = router.last_egress_denials[0]
         assert denial.decision is PolicyDecision.DENY
@@ -377,6 +383,18 @@ def test_token_saver_compresses_verbose_tool_output_and_can_be_bypassed() -> Non
     assert "[truncated" in compressed
     assert "lines]" in compressed
 
+    # A single oversized line keeps both head and tail inside max_chars.
+    one_line = "HEAD" + ("A" * 4990) + "TAIL"
+    trimmed_line, line_stats = compress_tool_output(one_line, max_chars=4000)
+    assert len(trimmed_line) <= 4000
+    assert trimmed_line.startswith("HEAD")
+    assert trimmed_line.endswith("TAIL")
+    assert "[truncated" in trimmed_line
+    assert line_stats.saved_pct > 0.0
+    tiny, _ = compress_tool_output("x" * 100, max_chars=10)
+    assert len(tiny) <= 10
+
+    tool_msg = {"role": "tool", "content": verbose, "tool_call_id": "call_1"}
     with _running_server(content="local answer", model_id="deepseek-r1:7b") as local:
         router = UnifiedModelRouter(
             providers=[
@@ -388,23 +406,31 @@ def test_token_saver_compresses_verbose_tool_output_and_can_be_bypassed() -> Non
                 )
             ]
         )
-        saved = router.route(_msgs(verbose), local_only=True, token_saver=True)
+        # Normal user/system prompts are never compressed.
+        long_prompt = "User prompt line. " * 300
+        normal = router.route(_msgs(long_prompt), local_only=True, token_saver=True)
+        assert normal.tokens_saved == 0
+        assert normal.token_saver_stats is None
+        assert local.requests[0]["body"]["messages"][0]["content"] == long_prompt
+
+        saved = router.route([tool_msg], local_only=True, token_saver=True)
         assert saved.tokens_saved > 0
         assert saved.token_saver_stats is not None
         assert saved.token_saver_stats["saved_pct"] > 50.0
-        sent_saved = local.requests[0]["body"]["messages"][0]["content"]
+        sent_saved = local.requests[1]["body"]["messages"][0]["content"]
         assert len(sent_saved) < len(verbose)
         assert "HEAD-MARKER" in sent_saved
         assert "TAIL-MARKER" in sent_saved
+        assert local.requests[1]["body"]["messages"][0]["tool_call_id"] == "call_1"
         summary = router.token_saver_summary()
-        assert summary["requests"] == 1
+        assert summary["requests"] == 2
         assert summary["saved_chars"] > 0
         assert summary["tokens_saved"] == saved.tokens_saved
 
-        bypassed = router.route(_msgs(verbose), local_only=True, token_saver=False)
+        bypassed = router.route([tool_msg], local_only=True, token_saver=False)
         assert bypassed.tokens_saved == 0
         assert bypassed.token_saver_stats is None
-        assert local.requests[1]["body"]["messages"][0]["content"] == verbose
+        assert local.requests[2]["body"]["messages"][0]["content"] == verbose
 
 
 def test_model_tier_routing_selects_configured_model_per_tier() -> None:
@@ -504,3 +530,149 @@ def test_env_catalog_data_tiers_priority_and_loopback_guard() -> None:
         )
     with pytest.raises(ValidationError):
         UnifiedModelRouter.from_env({"VAYUOS_LOCAL_ROUTER_URL": "http://10.0.0.5:20128/v1"})
+
+
+def test_duplicate_provider_ids_are_rejected_and_catalog_deduplicates() -> None:
+    env = {
+        "VAYUOS_CLOUD_PROVIDER": "groq",
+        "VAYUOS_CLOUD_BASE_URL": "https://api.groq.com/openai/v1",
+        "VAYUOS_CLOUD_API_KEY": "gsk_testkey1234567890",
+        "GROQ_API_KEY": "gsk_testkey1234567890",
+    }
+    router = UnifiedModelRouter.from_env(env)
+    ids = [entry["provider_id"] for entry in router.provider_pool()]
+    assert len(ids) == len(set(ids))
+    assert ids.count("groq") == 1
+    assert [p.provider_id for p in router.candidates(local_only=False)] == ["ollama", "groq"]
+
+    duplicate = ProviderSpec(
+        provider_id="same",
+        base_url="http://127.0.0.1:9/v1",
+        data_tier="local",
+        models={"balanced": "x"},
+    )
+    with pytest.raises(ValueError, match="Duplicate provider_id"):
+        UnifiedModelRouter(providers=[duplicate, duplicate.model_copy()])
+
+
+def test_provider_api_key_env_resolution_and_disabled_when_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("VAYUOS_TEST_PROVIDER_KEY", "sk-testkey1234567890")
+    spec = ProviderSpec(
+        provider_id="env_provider",
+        base_url="http://127.0.0.1:9/v1",
+        api_key_env="VAYUOS_TEST_PROVIDER_KEY",
+        data_tier="paid_zero_train",
+        models={"balanced": "pay-model"},
+    )
+    configured = UnifiedModelRouter(providers=[spec])
+    entry = configured.provider_pool()[0]
+    assert entry["configured"] is True
+    assert configured.candidates(local_only=False)[0].api_key == "sk-testkey1234567890"
+    assert "sk-testkey1234567890" not in json.dumps(configured.describe())
+
+    monkeypatch.delenv("VAYUOS_TEST_PROVIDER_KEY")
+    unconfigured = UnifiedModelRouter(providers=[spec])
+    assert unconfigured.provider_pool()[0]["configured"] is False
+    assert unconfigured.candidates(local_only=False) == []
+
+
+def test_serving_defaults_follow_toggles_and_record_data_tier_risk() -> None:
+    with (
+        _running_server(status=503) as ollama,
+        _running_server(content="logged answer", model_id="logged-model") as logged,
+    ):
+        router = UnifiedModelRouter(
+            providers=[
+                ProviderSpec(
+                    provider_id="ollama",
+                    base_url=ollama.base_url,
+                    data_tier="local",
+                    priority=0,
+                    models={"balanced": "deepseek-r1:7b"},
+                ),
+                ProviderSpec(
+                    provider_id="gemini_logged",
+                    base_url=logged.base_url,
+                    api_key="sk-or-v1-loggedkey1234567890",
+                    data_tier="free_cloud_logged",
+                    priority=20,
+                    models={"balanced": "logged-model"},
+                ),
+            ]
+        )
+        toggles = {"allow_logged": True, "token_saver": True}
+        store = TraceStore()
+        app = FastAPI()
+        app.include_router(
+            create_local_serving_router(
+                router=router,
+                trace_store=store,
+                local_only_default=lambda: False,
+                allow_logged_free_tier_default=lambda: toggles["allow_logged"],
+                token_saver_default=lambda: toggles["token_saver"],
+            )
+        )
+        client = TestClient(app)
+
+        denied = client.post(
+            "/v1/chat/completions",
+            json={"messages": [{"role": "user", "content": "payroll"}], "confidential": True},
+        )
+        assert denied.status_code == 503
+        denied_step = store.steps(store.trace_ids()[-1])[0]
+        assert denied_step.policy_decision == "DENY"
+        assert denied_step.risk_id == "DATA_TIER"
+        assert logged.hits == 0
+
+        toggles["allow_logged"] = False
+        models = client.get("/v1/models").json()
+        assert "gemini_logged" not in [card["owned_by"] for card in models["data"]]
+        blocked = client.post(
+            "/v1/chat/completions",
+            json={"messages": [{"role": "user", "content": "public notes"}]},
+        )
+        assert blocked.status_code == 503
+        assert store.steps(store.trace_ids()[-1])[0].risk_id == "DATA_TIER"
+        assert logged.hits == 0
+
+        toggles["allow_logged"] = True
+        models = client.get("/v1/models").json()
+        assert "gemini_logged" in [card["owned_by"] for card in models["data"]]
+
+        verbose = "HEAD-MARKER\n" + "\n".join(["repeated log line"] * 200) + "\nTAIL-MARKER"
+        allowed = client.post(
+            "/v1/chat/completions",
+            json={
+                "messages": [
+                    {"role": "user", "content": "summarize the log"},
+                    {"role": "tool", "content": verbose, "tool_call_id": "call_9"},
+                ]
+            },
+        )
+        assert allowed.status_code == 200
+        allowed_body = allowed.json()
+        assert allowed_body["vayu"]["provider_id"] == "gemini_logged"
+        assert allowed_body["vayu"]["tokens_saved"] > 0
+        sent_tool = logged.requests[0]["body"]["messages"][1]
+        assert len(sent_tool["content"]) < len(verbose)
+        assert sent_tool["tool_call_id"] == "call_9"
+        allowed_step = store.steps(store.trace_ids()[-1])[0]
+        assert allowed_step.risk_id is None
+        assert allowed_step.provider_id == "gemini_logged"
+        assert allowed_step.tokens_saved > 0
+
+        toggles["token_saver"] = False
+        bypass = client.post(
+            "/v1/chat/completions",
+            json={
+                "messages": [
+                    {"role": "user", "content": "summarize the log"},
+                    {"role": "tool", "content": verbose, "tool_call_id": "call_9"},
+                ]
+            },
+        )
+        assert bypass.status_code == 200
+        assert bypass.json()["vayu"]["tokens_saved"] == 0
+        assert logged.requests[1]["body"]["messages"][1]["content"] == verbose

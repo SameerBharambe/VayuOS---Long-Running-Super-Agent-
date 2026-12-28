@@ -76,8 +76,10 @@ class OpenAIChatMessage(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    role: Literal["system", "user", "assistant"]
+    role: Literal["system", "user", "assistant", "tool"]
     content: str
+    name: str | None = None
+    tool_call_id: str | None = None
 
 
 class OpenAIChatCompletionRequest(BaseModel):
@@ -92,9 +94,9 @@ class OpenAIChatCompletionRequest(BaseModel):
     stream: bool = False
     local_only: bool | None = None
     tier: Literal["heavy", "balanced", "fast"] = "balanced"
-    allow_logged_free_tier: bool = False
-    token_saver: bool = True
-    confidential: bool = False
+    allow_logged_free_tier: bool | None = None
+    token_saver: bool | None = None
+    confidential: bool | None = None
 
 
 class OpenAIUsage(BaseModel):
@@ -179,6 +181,7 @@ def _record_serving_step(
     fallback_used: bool = False,
     tokens_saved: int = 0,
     token_saver_stats: dict[str, Any] | None = None,
+    risk_id: str | None = None,
 ) -> None:
     if trace_store is None:
         return
@@ -214,6 +217,7 @@ def _record_serving_step(
         fallback_used=fallback_used,
         tokens_saved=tokens_saved,
         token_saver_stats=token_saver_stats,
+        risk_id=risk_id,
     )
     try:
         trace_store.append(step)
@@ -229,6 +233,8 @@ def create_local_serving_router(
     trace_store: TraceStore | None = None,
     identity: AgentIdentity | None = None,
     local_only_default: Callable[[], bool] | None = None,
+    allow_logged_free_tier_default: Callable[[], bool] | None = None,
+    token_saver_default: Callable[[], bool] | None = None,
     otel_exporter: OtelExporter | None = None,
 ) -> APIRouter:
     """Create `/v1/models` and `/v1/chat/completions` backed by the local-first router."""
@@ -241,6 +247,20 @@ def create_local_serving_router(
         def read_default_local_only() -> bool:
             return _env_bool("VAYUOS_LOCAL_ONLY", True)
 
+    if allow_logged_free_tier_default is not None:
+        read_default_allow_logged = allow_logged_free_tier_default
+    else:
+
+        def read_default_allow_logged() -> bool:
+            return _env_bool("VAYUOS_ALLOW_LOGGED_FREE_TIER", False)
+
+    if token_saver_default is not None:
+        read_default_token_saver = token_saver_default
+    else:
+
+        def read_default_token_saver() -> bool:
+            return _env_bool("VAYUOS_TOKEN_SAVER", True)
+
     api = APIRouter(prefix="/v1", tags=["openai-serving"])
 
     @api.get("/models", response_model=OpenAIModelsResponse)
@@ -248,11 +268,18 @@ def create_local_serving_router(
         local_only = read_default_local_only()
         cards = [
             OpenAIModelCard(id=provider.model, owned_by=provider.name, is_local=provider.is_local)
-            for provider in model_router.candidates(local_only=local_only)
+            for provider in model_router.candidates(
+                local_only=local_only,
+                allow_logged_free_tier=read_default_allow_logged(),
+            )
         ]
         return OpenAIModelsResponse(data=cards, local_only=local_only)
 
-    @api.post("/chat/completions", response_model=OpenAIChatCompletionResponse)
+    @api.post(
+        "/chat/completions",
+        response_model=OpenAIChatCompletionResponse,
+        response_model_exclude_none=True,
+    )
     async def create_chat_completion(
         payload: OpenAIChatCompletionRequest,
     ) -> OpenAIChatCompletionResponse:
@@ -264,6 +291,17 @@ def create_local_serving_router(
         local_only = (
             payload.local_only if payload.local_only is not None else read_default_local_only()
         )
+        allow_logged_free_tier = (
+            payload.allow_logged_free_tier
+            if payload.allow_logged_free_tier is not None
+            else read_default_allow_logged()
+        )
+        token_saver_enabled = (
+            payload.token_saver
+            if payload.token_saver is not None
+            else read_default_token_saver()
+        )
+        confidential = bool(payload.confidential) if payload.confidential is not None else False
         trace_id = f"serve-{uuid.uuid4().hex[:12]}"
         started = time.perf_counter()
 
@@ -274,16 +312,21 @@ def create_local_serving_router(
             response = model_router.complete(
                 CompletionRequest(
                     messages=[
-                        ChatMessage(role=message.role, content=message.content)
+                        ChatMessage(
+                            role=message.role,
+                            content=message.content,
+                            name=message.name,
+                            tool_call_id=message.tool_call_id,
+                        )
                         for message in payload.messages
                     ],
                     temperature=payload.temperature,
                     max_tokens=payload.max_tokens,
                     local_only=local_only,
                     tier=payload.tier,
-                    allow_logged_free_tier=payload.allow_logged_free_tier,
-                    token_saver=payload.token_saver,
-                    confidential=payload.confidential,
+                    allow_logged_free_tier=allow_logged_free_tier,
+                    token_saver=token_saver_enabled,
+                    confidential=confidential,
                 ),
                 identity=serving_identity,
             )
@@ -326,6 +369,7 @@ def create_local_serving_router(
                 request_local_only=local_only,
                 duration_ms=_elapsed_ms(),
                 otel_exporter=otel_exporter,
+                risk_id=exc.risk_id,
             )
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

@@ -242,9 +242,9 @@ Phase 7 adds OWASP Agentic risk tagging, multi-signal memory provenance, and a d
 
 Phase 8 upgrades `UnifiedModelRouter` into a built-in multi-provider pool with ordered failover, model tiers, data-tier guardrails, and RTK-style tool-output compression. Release tag: `v1.5-rc1`.
 
-### Provider catalog & data tiers (`runtime/model_router.py`)
+### Provider catalog & data tiers (`runtime/provider_catalog.py`, `runtime/model_router.py`)
 
-`ProviderSpec` (with `ProviderConfig` kept as a backward-compatible alias) carries `provider_id`, `base_url`, `api_key_env`, `models` (`heavy` / `balanced` / `fast`), `priority`, `rpm_limit`, `cost_per_1k_input`, `cost_per_1k_output`, and `data_tier`. The built-in catalog reads env vars only; blank keys keep a provider listed as `NO KEY` and never selectable.
+`ProviderSpec` (with `ProviderConfig` kept as a backward-compatible alias) carries `provider_id`, `base_url`, `api_key_env`, `models` (`heavy` / `balanced` / `fast`), `priority`, `rpm_limit`, `cost_per_1k_input`, `cost_per_1k_output`, and `data_tier`. The built-in catalog reads env vars only; blank keys keep a provider listed as `NO KEY` and never selectable. A programmatic `ProviderSpec(api_key_env=...)` resolves its key from the process env once at router creation; a missing key marks it disabled. Duplicate `provider_id` values are rejected, and legacy cloud env settings replace the matching catalog row instead of duplicating it.
 
 | Provider ID | Data tier | Default base URL | Key env (blank = disabled) | Models (heavy / balanced / fast) |
 | :--- | :--- | :--- | :--- | :--- |
@@ -267,16 +267,16 @@ Phase 8 upgrades `UnifiedModelRouter` into a built-in multi-provider pool with o
 ### Data-tier guardrails (`runtime/policy_guard.py` + `runtime/model_router.py`)
 
 1. **`local_only=true` fails closed.** Only `data_tier == "local"` on a verified loopback base URL is allowed. `local_proxy` and every cloud tier are denied with `DATA_TIER` even when all local models fail.
-2. **Confidential / sensitive sessions block logged free tiers.** `confidential=True`, detected secrets, or private path markers (`/home/...`, `.ssh/`, `.env`, etc.) deny `free_cloud_logged` with `PolicyDecision.DENY` and `risk_id="DATA_TIER"`. `free_cloud_logged` also needs `allow_logged_free_tier=True` for non-sensitive prompts.
+2. **Confidential / sensitive sessions block logged free tiers.** `confidential=True`, detected secrets, or private path markers (`/home/...`, `.ssh/`, `.env`, etc.) deny `free_cloud_logged` with `PolicyDecision.DENY` and `risk_id="DATA_TIER"`. `free_cloud_logged` also needs `allow_logged_free_tier=True` for non-sensitive prompts. When every provider is unavailable, `ModelUnavailableError` carries the denial `risk_id` and `denials`, and `/v1/chat/completions` writes `risk_id="DATA_TIER"` on the denied trace step (visible in OTel `vayu.security.risk_id` and scorecard risk events).
 3. **Pre-egress secret redaction.** Outbound message content is scrubbed (`api_key=...`, `ghp_...`, `Bearer ...`, provider keys) before any `data_tier != "local"` HTTP call. Local requests keep their original content.
 
 ### RTK-style tool-output token saver (`runtime/token_saver.py`)
 
-`compress_tool_output(text, max_chars=4000)` strips ANSI escapes, collapses blank-line runs, deduplicates consecutive identical log lines with `[xN]`, and trims oversized diffs/logs with a head + tail window around `[truncated N lines]`. It returns `(compressed_text, stats)` with `original_chars`, `compressed_chars`, and `saved_pct`. `token_saver=True` is the request default; set `token_saver=False` to bypass cleanly.
+`compress_tool_output(text, max_chars=4000)` strips ANSI escapes, collapses blank-line runs, deduplicates consecutive identical log lines with `[xN]`, and trims oversized diffs/logs with a head + tail window around `[truncated N lines]`. It returns `(compressed_text, stats)` with `original_chars`, `compressed_chars`, and `saved_pct`. Only `role: "tool"` messages are compressed; `system`, `user`, and `assistant` prompts pass through unchanged. `/v1/chat/completions` accepts `role: "tool"` with optional `tool_call_id` / `name`. `token_saver=True` is the request default; set `token_saver=False` to bypass cleanly.
 
 ### `/admin` Provider Pool & Quota panel
 
-The Agent Console shows one card per provider with `data_tier` (`LOCAL` / `LOCAL PROXY` / `FREE NO-TRAIN` / `FREE LOGGED` / `PAID`), `READY` / `NO KEY`, circuit-breaker state (`CLOSED` / `OPEN` / `HALF_OPEN`), cooldown, 429 count, and rpm limit. It has toggles for `local_only`, `allow_logged_free_tier`, and `token_saver`, plus the active `heavy` / `balanced` / `fast` tier mapping and cumulative characters/tokens saved. All values come from the real router state in `/agent-console/state` (`router.providers`, `router.tiers`, `router.token_saver_stats`).
+The Agent Console shows one card per provider with `data_tier` (`LOCAL` / `LOCAL PROXY` / `FREE NO-TRAIN` / `FREE LOGGED` / `PAID`), `READY` / `NO KEY`, circuit-breaker state (`CLOSED` / `OPEN` / `HALF_OPEN`), cooldown, 429 count, and rpm limit. It has toggles for `local_only`, `allow_logged_free_tier`, and `token_saver`, plus the active `heavy` / `balanced` / `fast` tier mapping and cumulative characters/tokens saved. All values come from the real router state in `/agent-console/state` (`router.providers`, `router.tiers`, `router.token_saver_stats`). The toggles are the live defaults for `/v1/models` and `/v1/chat/completions` at the same time (per-request fields override them); without a console, `VAYUOS_LOCAL_ONLY`, `VAYUOS_ALLOW_LOGGED_FREE_TIER`, and `VAYUOS_TOKEN_SAVER` provide the defaults.
 
 ### Optional FCC / 9Router local bridge
 

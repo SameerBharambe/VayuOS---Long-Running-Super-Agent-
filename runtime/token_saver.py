@@ -32,8 +32,25 @@ def _build_stats(original: str, compressed: str) -> TokenSaverStats:
     )
 
 
+def _char_window(joined: str, max_chars: int, marker: str) -> str:
+    """Split joined text into a head + tail character window around marker."""
+    room = max(max_chars - len(marker) - 2, 0)
+    if room <= 0:
+        return marker[:max_chars]
+    head_budget = room // 2
+    tail_budget = room - head_budget
+    if tail_budget <= 0:
+        return f"{joined[:head_budget]}\n{marker}"[:max_chars]
+    return f"{joined[:head_budget]}\n{marker}\n{joined[-tail_budget:]}"
+
+
 def _trim_head_tail(lines: list[str], max_chars: int) -> str:
     """Keep whole head and tail lines around a clear `[truncated N lines]` marker."""
+    marker_min = "[truncated 1 lines]"
+    joined = "\n".join(lines)
+    if max_chars <= len(marker_min) + 2:
+        return _char_window(joined, max_chars, "[truncated]")
+
     usable = max(max_chars - _MAX_MARKER_RESERVE, 2)
     head_budget = int(usable * 0.6)
     tail_budget = usable - head_budget
@@ -49,10 +66,11 @@ def _trim_head_tail(lines: list[str], max_chars: int) -> str:
         head_lines.append(line)
         used += extra
         head_end += 1
-    head_text = "\n".join(head_lines)
     if head_end == 0 and lines:
-        head_text = lines[0][: max(head_budget - 1, 1)]
+        head_text = lines[0][:head_budget]
         head_end = 1
+    else:
+        head_text = "\n".join(head_lines)
 
     tail_lines: list[str] = []
     used_tail = 0
@@ -65,18 +83,20 @@ def _trim_head_tail(lines: list[str], max_chars: int) -> str:
         tail_lines.insert(0, line)
         used_tail += extra
         tail_start -= 1
-    tail_text = "\n".join(tail_lines)
     if tail_start == len(lines) and tail_start > head_end:
-        tail_text = lines[-1][-max(tail_budget - 1, 1) :]
+        tail_text = lines[-1][-tail_budget:]
         tail_start = len(lines) - 1
+    else:
+        tail_text = "\n".join(tail_lines)
 
-    omitted = max(tail_start - head_end, 0)
-    if omitted == 0:
-        head_text = head_text[: max(head_budget - 1, 1)]
-        tail_text = tail_text[-max(tail_budget - 1, 1) :]
-        omitted = max(len(lines) - 2, 1)
+    omitted = tail_start - head_end
+    if omitted <= 0:
+        return _char_window(joined, max_chars, marker_min)
     marker = f"[truncated {omitted} lines]"
-    return f"{head_text}\n{marker}\n{tail_text}"
+    candidate = f"{head_text}\n{marker}\n{tail_text}"
+    if len(candidate) > max_chars:
+        return _char_window(joined, max_chars, marker)
+    return candidate
 
 
 def compress_tool_output(
