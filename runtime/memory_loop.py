@@ -78,6 +78,9 @@ class MemoryLoop:
         checkpoint_store: CheckpointStore | None = None,
         ghost_mode: bool = False,
         execution_mode: ExecutionMode | None = None,
+        request_local_only: bool = True,
+        allow_logged_free_tier: bool = False,
+        token_saver: bool = True,
     ) -> None:
         self.registry = registry
         self.policy_guard = policy_guard
@@ -98,6 +101,9 @@ class MemoryLoop:
         self.execution_mode: ExecutionMode = (
             execution_mode if execution_mode is not None else policy_guard.execution_mode
         )
+        self.request_local_only = bool(request_local_only)
+        self.allow_logged_free_tier = bool(allow_logged_free_tier)
+        self.token_saver = bool(token_saver)
 
     # -- model answer --------------------------------------------------------
     def _generate_answer(
@@ -127,7 +133,9 @@ class MemoryLoop:
             response = self.router.complete(
                 CompletionRequest(
                     messages=[ChatMessage(role="user", content=prompt)],
-                    local_only=True,
+                    local_only=self.request_local_only,
+                    allow_logged_free_tier=self.allow_logged_free_tier,
+                    token_saver=self.token_saver,
                 ),
                 identity=identity,
                 prior_tokens=prior.total_tokens,

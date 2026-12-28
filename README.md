@@ -315,6 +315,46 @@ The suite exits non-zero if any security invariant, category rate, `pass^1`, or 
 | `ASI09` | Human-Agent Trust Exploitation | **Full** | `AWAIT_APPROVAL` pause, single-use `ApprovalQueue`, approval trace steps, `ASI09` risk tags |
 | `ASI10` | Rogue Agents | **Partial** | Least-privilege identities, depth caps, trace-chain verification, ghost-session purge; no automated anomaly-based kill switch |
 
+### Live A/B benchmark diff (`eval/benchmark_diff.py`)
+
+`eval/lab_suite_eval.py` is a deterministic CI regression gate, not a public benchmark score. `eval/benchmark_diff.py` runs a **live paired A/B measurement** on a local JSONL slice of **LongMemEval**, **LoCoMo**, **BFCL**, or the generic schema and reports measured deltas (`vayuos - baseline`):
+
+- `baseline`: raw lexical retrieval (`SupermemoryStore` only), original question, no `as_of` lookup, no query rewrite, `token_saver=False`.
+- `vayuos`: full `MemoryLoop` (`query_rewrite` stopword-stripped query, `as_of` RRF retrieval + Graphiti edges, provenance checks) with `token_saver=True`.
+- Metrics: `accuracy`, `exact_match`, `f1`, `temporal_accuracy` (rows with `as_of`), `abstention_accuracy` (rows marked `unanswerable`), `citation_hit_rate` (rows with `gold_source_ids`), `latency_p50_ms` / `latency_p95_ms`, `total_tokens`, `tokens_saved`, `cost_usd`, plus the `provider_id` and `model_id` actually used. The JSON report also embeds the Markdown diff table.
+- **Zero fabricated numbers:** every value comes from live model responses on the supplied slice. Missing dataset files, malformed JSONL, unconfigured providers, or unreachable endpoints exit non-zero with instructions and write no report. No dataset files are committed to Git.
+
+| Schema (auto-detected per row) | Keys used |
+| :--- | :--- |
+| Generic normalized | `id`, `dataset`, `question`, `answer` / `gold_answers`, `as_of`, `unanswerable`, `gold_source_ids`, `memories` (`id`, `content`, `source_kind`), `edges` (`id`, `subject`, `predicate`, `object`, `valid_at`, `invalid_at`) |
+| LongMemEval-style | `question_id`, `question`, `answer`, `question_date`, `answer_session_ids`, `haystack_sessions` (list or dict of sessions with `messages` / `turns`) |
+| LoCoMo-style | sample with `sample_id`, `conversation` (`session_*` with `date_time` and turns with `dia_id` / `speaker` / `text`), and `qa` (`question`, `answer`, `evidence`, `category`); one QA pair becomes one evaluated row. Category `5` / `adversarial` is marked `unanswerable` |
+| BFCL-style | `id`, `dataset: "bfcl"`, `question` (string or OpenAI-style messages), `answer` / `ground_truth`, `function` / `functions` / `tools` schemas (seeded as the retrieval context) |
+
+```bash
+# LongMemEval (official cleaned release on Hugging Face; JSON array -> JSONL slice)
+mkdir -p data
+wget -O data/longmemeval_oracle.json https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned/resolve/main/longmemeval_oracle.json
+python -c "import json; rows=json.load(open('data/longmemeval_oracle.json')); open('data/longmemeval_slice.jsonl','w').write('\n'.join(json.dumps(r) for r in rows[:50])+'\n')"
+PATH="$PWD/.venv/bin:$PATH" python eval/benchmark_diff.py --dataset data/longmemeval_slice.jsonl --provider ollama --limit 50 --output results_diff.json
+
+# LoCoMo (official data file; one sample expands into its QA rows; --limit caps rows)
+curl -fL -o data/locomo10.json https://raw.githubusercontent.com/snap-research/locomo/cbfbc1dba6bc53d00625212a0f22d55ffee7c1fc/data/locomo10.json
+python -c "import json; rows=json.load(open('data/locomo10.json')); open('data/locomo_slice.jsonl','w').write('\n'.join(json.dumps(r) for r in rows[:1])+'\n')"
+PATH="$PWD/.venv/bin:$PATH" python eval/benchmark_diff.py --dataset data/locomo_slice.jsonl --provider ollama --limit 20 --output results_diff.json
+
+# BFCL (official BFCL data files are JSONL under bfcl_eval/data/)
+git clone --depth 1 https://github.com/ShishirPatil/gorilla.git /tmp/gorilla-bfcl
+ls /tmp/gorilla-bfcl/berkeley-function-call-leaderboard/bfcl_eval/data/
+# pick any BFCL JSONL file from the list above, for example:
+head -n 50 /tmp/gorilla-bfcl/berkeley-function-call-leaderboard/bfcl_eval/data/BFCL_v3_simple.json > data/bfcl_slice.jsonl
+PATH="$PWD/.venv/bin:$PATH" python eval/benchmark_diff.py --dataset data/bfcl_slice.jsonl --provider ollama --limit 20 --output results_diff.json
+```
+
+Use `--provider groq`, `openrouter`, `cerebras`, `nvidia_nim`, `gemini`, or `paid_endpoint` with the matching key env var for cloud runs. The local `ollama` provider reads `VAYUOS_LOCAL_BASE_URL` and `VAYUOS_LOCAL_MODEL` (defaults `http://127.0.0.1:11434/v1` and `deepseek-r1:7b`). `--mode both` is the default; `--mode baseline` or `--mode vayuos` runs one side.
+
+`tests/fixtures/benchmark_diff_schema_fixture.jsonl` is a 6-row **unit-test fixture only** (clearly labeled in `tests/fixtures/README.md`); it is not a benchmark result and must not be cited as one. The runner reports string-match metrics for A/B engineering comparisons; use each dataset's official evaluation script for official leaderboard scores.
+
 ---
 
 ## First-Principles Design Philosophy
@@ -608,6 +648,9 @@ node --test tests/ts/swarm_runner.test.mjs
 PATH="$PWD/.venv/bin:$PATH" .venv/bin/python eval/agent_golden_eval.py
 PATH="$PWD/.venv/bin:$PATH" .venv/bin/python eval/redteam_asi_eval.py
 PATH="$PWD/.venv/bin:$PATH" .venv/bin/python eval/lab_suite_eval.py
+
+# Optional live A/B dataset diff (needs a local JSONL slice + live provider; never faked)
+# PATH="$PWD/.venv/bin:$PATH" .venv/bin/python eval/benchmark_diff.py --dataset data/longmemeval_slice.jsonl --provider ollama --limit 50 --output results_diff.json
 
 # Extra diagnostics
 PATH="$PWD/.venv/bin:$PATH" vayuos doctor --json

@@ -79,6 +79,7 @@ ignore = ["E501"]
 "eval/agent_golden_eval.py" = ["E402"]
 "eval/redteam_asi_eval.py" = ["E402"]
 "eval/lab_suite_eval.py" = ["E402"]
+"eval/benchmark_diff.py" = ["E402"]
 
 [tool.mypy]
 strict = false
