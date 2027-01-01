@@ -111,3 +111,76 @@ def test_oss_benchmark_runner_and_cli_matrix(
     captured = json.loads(capsys.readouterr().out)
     assert captured["total_cases_executed"] >= 20
     assert len(captured["suites"]) == 5
+
+
+def test_free_llm_pool_proactive_header_cooldown_compression_and_cache(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify header-based proactive cooldowns, prompt compression, new providers, and cache hits."""
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_primary_quota_key_12345")
+    monkeypatch.setenv("SAMBANOVA_API_KEY", "snv_backup_quota_key_67890")
+    monkeypatch.setenv("GITHUB_MODELS_TOKEN", "ghp_models_quota_key_54321")
+    monkeypatch.setenv("HF_TOKEN", "hf_router_quota_key_99999")
+    monkeypatch.setenv("CLOUDFLARE_API_TOKEN", "cf_worker_token_88888")
+    monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "acc-test-12345")
+
+    seen_urls: list[str] = []
+    seen_prompts: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_urls.append(str(request.url))
+        body = json.loads(request.content.decode("utf-8"))
+        seen_prompts.append(str(body["messages"][1]["content"]))
+        if "api.groq.com" in str(request.url):
+            return httpx.Response(
+                200,
+                headers={
+                    "x-ratelimit-remaining-requests": "0",
+                    "x-ratelimit-reset-requests": "15s",
+                },
+                json={"choices": [{"message": {"content": "Primary answer ok"}}]},
+            )
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "Backup provider answered"}}]},
+        )
+
+    pool = FreeLLMPool(cooldown_seconds=60.0, cache_ttl_seconds=300.0)
+    assert pool.safe_portal_status().healthy_free_pools >= 5
+
+    # Call 1 hits Groq, which returns 200 OK but remaining=0 -> proactively cooled down.
+    first = pool.complete_prompt(
+        "Explain storage.",
+        "Explain RAID 0 and RAID 1 clearly for students in storage lesson.",
+        transport=httpx.MockTransport(handler),
+    )
+    assert first.ok is True
+    assert first.provider_used == "groq"
+    assert first.proactive_cooldown_triggered is True
+    assert first.cached is False
+    assert len(seen_urls) == 1
+
+    # Call 2 is near-identical semantic match -> served from cache with 0 network calls!
+    cached_res = pool.complete_prompt(
+        "Explain storage.",
+        "Explain RAID 0 and RAID 1 clearly for students in storage lesson!",
+        transport=httpx.MockTransport(handler),
+    )
+    assert cached_res.ok is True
+    assert cached_res.cached is True
+    assert cached_res.tokens_saved > 0
+    assert len(seen_urls) == 1
+    assert pool.safe_portal_status().cached_responses_served >= 1
+
+    # Call 3 is oversized new prompt -> skips exhausted Groq without 429 and compresses payload.
+    oversized = "HEAD-LOG\n" + "\n".join(["repeating log entry line"] * 250) + "\nTAIL-LOG"
+    third = pool.complete_prompt(
+        "Explain storage.",
+        oversized,
+        transport=httpx.MockTransport(handler),
+    )
+    assert third.ok is True
+    assert third.provider_used == "sambanova"
+    assert third.tokens_saved > 0
+    assert len(seen_urls) == 2
+    assert len(seen_prompts[-1]) < len(oversized)

@@ -245,6 +245,62 @@ _CLOUD_CATALOG_ROWS: tuple[CatalogRow, ...] = (
         },
         "VAYUOS_GEMINI_MODEL",
     ),
+    (
+        "sambanova",
+        "https://api.sambanova.ai/v1",
+        ("SAMBANOVA_API_KEY",),
+        "free_cloud_no_train",
+        25,
+        20,
+        {
+            "heavy": "Meta-Llama-3.3-70B-Instruct",
+            "balanced": "Meta-Llama-3.3-70B-Instruct",
+            "fast": "Meta-Llama-3.1-8B-Instruct",
+        },
+        "VAYUOS_SAMBANOVA_MODEL",
+    ),
+    (
+        "huggingface",
+        "https://router.huggingface.co/v1",
+        ("HF_TOKEN",),
+        "free_cloud_no_train",
+        26,
+        30,
+        {
+            "heavy": "Qwen/Qwen2.5-72B-Instruct",
+            "balanced": "Qwen/Qwen2.5-72B-Instruct",
+            "fast": "Qwen/Qwen2.5-Coder-32B-Instruct",
+        },
+        "VAYUOS_HF_MODEL",
+    ),
+    (
+        "github_models",
+        "https://models.inference.ai.azure.com",
+        ("GITHUB_MODELS_TOKEN",),
+        "free_cloud_logged",
+        27,
+        15,
+        {
+            "heavy": "gpt-4o",
+            "balanced": "gpt-4o-mini",
+            "fast": "gpt-4o-mini",
+        },
+        "VAYUOS_GITHUB_MODEL",
+    ),
+    (
+        "cohere",
+        "https://api.cohere.com/compatibility/v1",
+        ("COHERE_API_KEY",),
+        "free_cloud_logged",
+        28,
+        20,
+        {
+            "heavy": "command-a-03-2025",
+            "balanced": "command-r-plus-08-2024",
+            "fast": "command-r-08-2024",
+        },
+        "VAYUOS_COHERE_MODEL",
+    ),
 )
 
 
@@ -393,6 +449,36 @@ def catalog_specs(source: Mapping[str, str]) -> tuple[list[ProviderSpec], Provid
                 rpm_limit=rpm_limit,
                 configured=bool(api_key),
                 models=_tier_models(source, env_prefix, defaults),
+            )
+        )
+
+    cf_token = _env_get(source, "CLOUDFLARE_API_TOKEN")
+    cf_account = _env_get(source, "CLOUDFLARE_ACCOUNT_ID")
+    if "cloudflare" not in reserved_ids:
+        specs.append(
+            ProviderSpec(
+                provider_id="cloudflare",
+                name="cloudflare",
+                base_url=(
+                    f"https://api.cloudflare.com/client/v4/accounts/{cf_account}/ai/v1"
+                    if cf_account
+                    else "https://api.cloudflare.com/client/v4/accounts/unconfigured/ai/v1"
+                ),
+                api_key=cf_token,
+                api_key_env="CLOUDFLARE_API_TOKEN",
+                data_tier="free_cloud_no_train",
+                priority=29,
+                rpm_limit=300,
+                configured=bool(cf_token and cf_account),
+                models=_tier_models(
+                    source,
+                    "VAYUOS_CLOUDFLARE_MODEL",
+                    {
+                        "heavy": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+                        "balanced": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+                        "fast": "@cf/meta/llama-3.1-8b-instruct-fast",
+                    },
+                ),
             )
         )
 

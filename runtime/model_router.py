@@ -19,7 +19,7 @@ from typing import Any, Literal
 import httpx
 from pydantic import BaseModel, Field
 
-from gateway.free_llm_pool import redact_secrets
+from gateway.free_llm_pool import inspect_rate_limit_headers, redact_secrets
 from runtime.identity import AgentIdentity
 from runtime.policy_guard import (
     PolicyDecision,
@@ -147,10 +147,12 @@ class _ProviderCallError(RuntimeError):
         *,
         status_code: int | None = None,
         rate_limited: bool = False,
+        retry_after_seconds: float | None = None,
     ) -> None:
         super().__init__(message)
         self.status_code = status_code
         self.rate_limited = rate_limited
+        self.retry_after_seconds = retry_after_seconds
 
 
 class UnifiedModelRouter:
@@ -238,6 +240,7 @@ class UnifiedModelRouter:
         self._rate_limit_429: dict[str, int] = {
             provider.provider_id: 0 for provider in self._providers
         }
+        self._rate_cooldown_until: dict[str, float] = {}
         self._token_totals: dict[str, int] = {
             "requests": 0,
             "original_chars": 0,
@@ -499,11 +502,29 @@ class UnifiedModelRouter:
             ) from exc
 
         if response.status_code >= 400:
+            retry_after_seconds: float | None = None
+            if response.status_code == 429:
+                _, retry_after_seconds = inspect_rate_limit_headers(
+                    response.headers,
+                    default_cooldown=self._breakers[provider.provider_id].cooldown_seconds,
+                    min_remaining_tokens=max(128, request.max_tokens),
+                )
             raise _ProviderCallError(
                 f"HTTP {response.status_code} from provider",
                 status_code=response.status_code,
                 rate_limited=response.status_code == 429,
+                retry_after_seconds=retry_after_seconds,
             )
+        exhausted, proactive_cooldown = inspect_rate_limit_headers(
+            response.headers,
+            default_cooldown=self._breakers[provider.provider_id].cooldown_seconds,
+            min_remaining_tokens=max(128, request.max_tokens),
+        )
+        if exhausted:
+            with self._lock:
+                self._rate_cooldown_until[provider.provider_id] = (
+                    self._clock() + proactive_cooldown
+                )
         try:
             data: Any = response.json()
             content = str(
@@ -618,6 +639,15 @@ class UnifiedModelRouter:
         for provider in self._providers:
             if not provider.configured:
                 continue
+            now = self._clock()
+            with self._lock:
+                cooldown_until = self._rate_cooldown_until.get(provider.provider_id, 0.0)
+            if cooldown_until > now:
+                errors.append(
+                    f"{provider.provider_id}: rate-limit header cooldown "
+                    f"(retry in {cooldown_until - now:.2f}s)"
+                )
+                continue
             breaker = self._breakers[provider.provider_id]
             if not breaker.allow():
                 snapshot = breaker.snapshot()
@@ -670,6 +700,10 @@ class UnifiedModelRouter:
                         self._rate_limit_429[provider.provider_id] = (
                             self._rate_limit_429.get(provider.provider_id, 0) + 1
                         )
+                        if exc.retry_after_seconds is not None:
+                            self._rate_cooldown_until[provider.provider_id] = (
+                                self._clock() + exc.retry_after_seconds
+                            )
                 errors.append(f"{provider.provider_id}: {exc}")
                 continue
             breaker.record_success()

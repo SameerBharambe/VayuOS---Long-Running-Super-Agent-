@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
+import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -676,3 +677,77 @@ def test_serving_defaults_follow_toggles_and_record_data_tier_risk() -> None:
         assert bypass.status_code == 200
         assert bypass.json()["vayu"]["tokens_saved"] == 0
         assert logged.requests[1]["body"]["messages"][1]["content"] == verbose
+
+
+def test_router_respects_proactive_rate_headers_and_expanded_free_catalog() -> None:
+    """Verify proactive header cooldowns prevent wasted 429s and new free providers wire cleanly."""
+    now = [200.0]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "primary.local" in str(request.url):
+            return httpx.Response(
+                200,
+                headers={
+                    "x-ratelimit-remaining-requests": "0",
+                    "x-ratelimit-reset-requests": "25s",
+                },
+                json={
+                    "model": "primary-fast",
+                    "choices": [{"message": {"content": "from primary"}}],
+                    "usage": {"prompt_tokens": 4, "completion_tokens": 3, "total_tokens": 7},
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "model": "backup-fast",
+                "choices": [{"message": {"content": "from backup"}}],
+                "usage": {"prompt_tokens": 4, "completion_tokens": 3, "total_tokens": 7},
+            },
+        )
+
+    router = UnifiedModelRouter(
+        providers=[
+            ProviderSpec(
+                provider_id="primary",
+                base_url="https://primary.local/v1",
+                api_key="sk-primary",
+                data_tier="free_cloud_no_train",
+                priority=10,
+                models={"balanced": "primary-fast"},
+            ),
+            ProviderSpec(
+                provider_id="backup",
+                base_url="https://backup.local/v1",
+                api_key="sk-backup",
+                data_tier="free_cloud_no_train",
+                priority=20,
+                models={"balanced": "backup-fast"},
+            ),
+        ],
+        transport=httpx.MockTransport(handler),
+        clock=lambda: now[0],
+        breaker_failure_threshold=2,
+    )
+
+    first = router.route(_msgs("first"), local_only=False)
+    assert first.provider_id == "primary"
+
+    second = router.route(_msgs("second"), local_only=False)
+    assert second.provider_id == "backup"
+
+    now[0] += 26.0
+    third = router.route(_msgs("third"), local_only=False)
+    assert third.provider_id == "primary"
+
+    expanded = UnifiedModelRouter.from_env(
+        {
+            "SAMBANOVA_API_KEY": "snv_test_1234567890",
+            "HF_TOKEN": "hf_test_1234567890",
+            "GITHUB_MODELS_TOKEN": "ghp_test_1234567890",
+            "CLOUDFLARE_API_TOKEN": "cf_test_1234567890",
+            "CLOUDFLARE_ACCOUNT_ID": "cf_acc_987",
+        }
+    )
+    active_ids = {p.provider_id for p in expanded.candidates(local_only=False, allow_logged_free_tier=True)}
+    assert {"sambanova", "huggingface", "github_models", "cloudflare"}.issubset(active_ids)

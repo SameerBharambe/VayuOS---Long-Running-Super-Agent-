@@ -35,6 +35,37 @@ model_list:
       tier: tier1a
       supports_logprobs: true
 
+  - model_name: router-fast
+    litellm_params:
+      model: openai/Meta-Llama-3.3-70B-Instruct
+      api_base: https://api.sambanova.ai/v1
+      api_key: os.environ/SAMBANOVA_API_KEY
+      timeout: 20
+      rpm: 20
+    model_info:
+      tier: tier1a
+      supports_logprobs: false
+
+  - model_name: router-fast
+    litellm_params:
+      model: huggingface/Qwen/Qwen2.5-72B-Instruct
+      api_key: os.environ/HF_TOKEN
+      timeout: 25
+      rpm: 30
+    model_info:
+      tier: tier1a
+      supports_logprobs: false
+
+  - model_name: router-fast
+    litellm_params:
+      model: github/gpt-4o-mini
+      api_key: os.environ/GITHUB_MODELS_TOKEN
+      timeout: 25
+      rpm: 15
+    model_info:
+      tier: tier1a
+      supports_logprobs: true
+
   - model_name: multimodal-vision
     litellm_params:
       model: gemini/gemini-2.5-flash
@@ -161,6 +192,34 @@ model_list:
     model_info:
       tier: tier1a
       pool_role: antigravity_ide
+  - model_name: antigravity-fast
+    litellm_params:
+      model: openai/Meta-Llama-3.3-70B-Instruct
+      api_base: https://api.sambanova.ai/v1
+      api_key: os.environ/SAMBANOVA_API_KEY
+      timeout: 20
+      rpm: 20
+    model_info:
+      tier: tier1a
+      pool_role: antigravity_ide
+  - model_name: antigravity-fast
+    litellm_params:
+      model: huggingface/Qwen/Qwen2.5-72B-Instruct
+      api_key: os.environ/HF_TOKEN
+      timeout: 25
+      rpm: 30
+    model_info:
+      tier: tier1a
+      pool_role: antigravity_ide
+  - model_name: antigravity-fast
+    litellm_params:
+      model: github/gpt-4o-mini
+      api_key: os.environ/GITHUB_MODELS_TOKEN
+      timeout: 25
+      rpm: 15
+    model_info:
+      tier: tier1a
+      pool_role: antigravity_ide
 
   - model_name: antigravity-architect
     litellm_params:
@@ -200,7 +259,7 @@ model_list:
       local_only: true
 
 router_settings:
-  routing_strategy: latency-based-routing
+  routing_strategy: usage-based-routing-v2
   num_retries: 3
   timeout: 30
   allowed_fails: 3
