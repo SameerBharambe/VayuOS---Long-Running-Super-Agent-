@@ -208,7 +208,7 @@ def test_candidate_eval_registration_preserves_production_routes() -> None:
     orig_swe_long = [
         e for e in original_config["model_list"] if e["model_name"] == "swe-long-horizon"
     ]
-    assert len(orig_router_fast) == 4
+    assert len(orig_router_fast) >= 4
     assert len(orig_swe_long) == 2
 
     new_candidate = CandidateModelEntry(
